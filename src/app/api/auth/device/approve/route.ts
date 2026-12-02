@@ -48,7 +48,8 @@ export async function POST(request: NextRequest) {
       body.code,
       {
         userId: viewer.user.id,
-        role: viewer.role,
+        // A linked app never gets owner rights (server settings and credentials stay in a browser).
+        role: viewer.role === "owner" ? "admin" : viewer.role,
         via,
         subject: auth.kind === "authentik" ? auth.identity.subject : auth.kind === "device" ? auth.grant.approverSubject : null,
         name: auth.kind === "authentik" ? auth.identity.username : auth.kind === "device" ? auth.grant.approverName : viewer.user.name,

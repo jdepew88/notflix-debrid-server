@@ -3,6 +3,7 @@ import { dataDir, serverConfig } from "@/lib/install/runtime";
 import { API_VERSION, instanceId, serverName } from "@/lib/install/identity.mjs";
 import { advertiseStatus } from "@/lib/install/status";
 import { authentikActive } from "@/lib/proxy-identity";
+import { passwordSignInEnabled } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +15,8 @@ export const dynamic = "force-dynamic";
  * The name is the one announced on the network, which may carry a " (2)" suffix when another
  * server already uses the configured name, so apps can tell the two apart.
  *
- * `auth` lists the sign-in methods apps may offer: "password" always; "device" when device sign-in
- * through authentik is set up (POST /api/auth/device/start). `features` lists newer API behavior so
+ * `auth` lists the sign-in methods apps may offer: "password" unless the owner turned Notflix's own
+ * sign-in off; "device" when device sign-in through authentik is set up (POST /api/auth/device/start). `features` lists newer API behavior so
  * apps can tell a current server from an older compatible one.
  */
 export async function GET() {
@@ -27,7 +28,7 @@ export async function GET() {
     name: announced?.active && announced.name ? announced.name : serverName(serverConfig()),
     instanceId: instanceId(dataDir()),
     apiVersion: API_VERSION,
-    auth: device ? ["password", "device"] : ["password"],
+    auth: [...(passwordSignInEnabled() ? ["password"] : []), ...(device ? ["device"] : [])],
     features: ["profile-quality", "source-limits"],
   });
 }

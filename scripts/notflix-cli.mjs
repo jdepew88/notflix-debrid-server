@@ -15,6 +15,7 @@
 //   node scripts/notflix-cli.mjs accounts reset-password <username>   prints a temporary password
 //   node scripts/notflix-cli.mjs accounts set-role <username> admin|user
 //   node scripts/notflix-cli.mjs accounts claim-owner <username>   only when the server has no owner
+//   node scripts/notflix-cli.mjs accounts password-sign-in on|off   Notflix's own sign-in (off: authentik only)
 //   node scripts/notflix-cli.mjs credentials status          how stored credentials are protected (no values)
 //   node scripts/notflix-cli.mjs credentials rotate-key      re-encrypt them under a new key
 //   node scripts/notflix-cli.mjs credentials clear           forget TMDB/Real-Debrid/addon credentials
@@ -24,7 +25,9 @@
 //   node scripts/notflix-cli.mjs authentik enable --public-url <https://…> [--admin-group <g>]... [--admin-user <u>]...
 //                                [--viewer-group <g>]... [--account <username>] [--jwks-url <url>] [--issuer <iss>] [--audience <id>]
 //   node scripts/notflix-cli.mjs authentik secret            store the provider's client secret, read from stdin
-//   node scripts/notflix-cli.mjs authentik disable
+//   node scripts/notflix-cli.mjs authentik disable            (also turns Notflix's own sign-in back on)
+//   node scripts/notflix-cli.mjs authentik owner add|remove <username|email|user id>   people who act as the owner
+//   node scripts/notflix-cli.mjs authentik check             is a signature key available? (JWKS keys, stored secret)
 //   node scripts/notflix-cli.mjs profiles list [<username>]  profiles and their playback quality
 //   node scripts/notflix-cli.mjs profiles set-quality <username> <profile> 720p|1080p|4k|4k-unlimited
 //
@@ -154,8 +157,23 @@ async function accounts([sub, name, value]) {
       console.log(`${name} is now the owner.`);
       return;
     }
+    case "password-sign-in": {
+      if (name !== "on" && name !== "off") fail("usage: accounts password-sign-in on|off");
+      if (name === "off") {
+        const a = readServerConfig(dataDir).authentik;
+        const secret = readSecrets(dataDir).authentikJwtSecret ?? "";
+        if (!a.enabled || !a.publicUrl || (!a.jwksUrl && secret.length < 16)) {
+          throw new Refusal("set up authentik sign-in first (authentik enable, with --jwks-url or a stored secret); otherwise nobody could sign in");
+        }
+      }
+      updateServerConfig(dataDir, (c) => {
+        c.accounts.passwordSignIn = name === "on";
+      });
+      console.log(name === "on" ? "Notflix's own username/password sign-in is on." : "Notflix's own sign-in is off: people sign in through authentik only. Password sessions and password-approved apps are signed out.");
+      return;
+    }
     default:
-      fail("usage: accounts list | reset-password <name> | set-role <name> admin|user | claim-owner <name>");
+      fail("usage: accounts list | reset-password <name> | set-role <name> admin|user | claim-owner <name> | password-sign-in on|off");
   }
 }
 
@@ -260,12 +278,12 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
-async function authentik([sub]) {
+async function authentik([sub, action, who]) {
   switch (sub) {
     case "status": {
       const a = readServerConfig(dataDir).authentik;
       const secret = readSecrets(dataDir).authentikJwtSecret ?? "";
-      const out = { ...a, secretStored: secret.length >= 16, signatureCheck: a.jwksUrl ? "JWKS (certificate)" : secret.length >= 16 ? "client secret" : "none: nobody is signed in" };
+      const out = { ...a, passwordSignIn: readServerConfig(dataDir).accounts.passwordSignIn, secretStored: secret.length >= 16, signatureCheck: a.jwksUrl ? "JWKS (certificate)" : secret.length >= 16 ? "client secret" : "none: nobody is signed in" };
       if (json) console.log(JSON.stringify(out));
       else for (const [k, v] of Object.entries(out)) console.log(`${k.padEnd(16)} ${Array.isArray(v) ? v.join(", ") || "-" : v === "" ? "-" : v}`);
       break;
@@ -315,12 +333,40 @@ async function authentik([sub]) {
     case "disable": {
       updateServerConfig(dataDir, (c) => {
         c.authentik.enabled = false;
+        c.accounts.passwordSignIn = true;
       });
-      console.log("authentik sign-in disabled. Notflix accepts only its own sign-in.");
+      console.log("authentik sign-in disabled. Notflix accepts only its own sign-in (turned back on).");
+      break;
+    }
+    case "owner": {
+      if ((action !== "add" && action !== "remove") || !who || /[\r\n]/.test(who)) fail("usage: authentik owner add|remove <authentik username, email or user id>");
+      const cfg = updateServerConfig(dataDir, (c) => {
+        const rest = c.authentik.ownerUsers.filter((u) => u.toLowerCase() !== who.toLowerCase());
+        c.authentik.ownerUsers = action === "add" ? [...rest, who.trim()] : rest;
+      });
+      console.log(`authentik owners: ${cfg.authentik.ownerUsers.join(", ") || "(none)"}`);
+      console.log("They act as the owner of the household account (server settings and credentials) when signed in through authentik.");
+      break;
+    }
+    case "check": {
+      const a = readServerConfig(dataDir).authentik;
+      const secret = readSecrets(dataDir).authentikJwtSecret ?? "";
+      console.log(`enabled          ${a.enabled}`);
+      if (a.jwksUrl) {
+        try {
+          const res = await fetch(a.jwksUrl, { signal: AbortSignal.timeout(5000) });
+          const keys = res.ok ? ((await res.json()).keys ?? []) : [];
+          console.log(`jwks             ${res.status} · ${keys.length} key(s)${keys.length ? ` (${[...new Set(keys.map((k) => k.alg ?? k.kty))].join(", ")})` : ""}`);
+          if (!keys.length) console.log("                 The provider publishes no keys: give it a signing certificate in authentik, or store its client secret.");
+        } catch (e) {
+          console.log(`jwks             unreachable (${e.message})`);
+        }
+      } else console.log("jwks             not set");
+      console.log(`secret           ${secret.length >= 16 ? "stored" : "not stored"}`);
       break;
     }
     default:
-      fail("usage: authentik status|enable|secret|disable");
+      fail("usage: authentik status|enable|secret|disable|owner|check");
   }
 }
 

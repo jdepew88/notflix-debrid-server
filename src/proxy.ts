@@ -25,6 +25,15 @@ const SIGNED_MEDIA_PREFIXES = ["/api/playback/", "/api/proxy/stream"];
 /** Set by server.mjs from the TCP connection (any client-supplied value is overwritten). */
 const PEER_HEADER = "x-notflix-peer";
 
+/**
+ * A session cookie that may sign someone in: any valid one, except password sessions where Notflix's
+ * own sign-in is off (authentik only). Linked-app sessions (grant) are checked in full by the route.
+ */
+async function usableSession(token: string | undefined, passwordSignIn: boolean): Promise<boolean> {
+  const session = token ? await parseSessionToken(token) : null;
+  return !!session && (passwordSignIn || !!session.grant);
+}
+
 function isLoopback(address: string): boolean {
   const a = address.replace(/^::ffff:/i, "");
   return a === "::1" || a.startsWith("127.");
@@ -47,9 +56,7 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith("/api/")) {
     if (PUBLIC_API.some((p) => pathname.startsWith(p))) return NextResponse.next();
     if (identity) return NextResponse.next();
-    const token = request.cookies.get(SESSION_COOKIE)?.value;
-    const session = token ? await parseSessionToken(token) : null;
-    if (session) return NextResponse.next();
+    if (await usableSession(request.cookies.get(SESSION_COOKIE)?.value, cfg.accounts.passwordSignIn !== false)) return NextResponse.next();
 
     if (SIGNED_MEDIA_PREFIXES.some((p) => pathname.startsWith(p))) {
       if (searchParams.has("ct") && (await verifySignedMediaUrl(pathname, searchParams)) !== null) {
@@ -68,13 +75,15 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(SETUP_PAGE, request.url));
   }
 
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
-  const session = identity ? null : token ? await parseSessionToken(token) : null;
-  const isAuthed = !!identity || !!session;
+  const isAuthed = !!identity || (await usableSession(request.cookies.get(SESSION_COOKIE)?.value, cfg.accounts.passwordSignIn !== false));
 
   if (pathname === SETUP_PAGE) {
     // Setup is finished: the wizard cannot be restarted. The owner changes things in Settings.
     return NextResponse.redirect(new URL(isAuthed ? "/settings" : "/", request.url));
+  }
+
+  if (pathname === "/signup" && cfg.accounts.passwordSignIn === false) {
+    return NextResponse.redirect(new URL("/", request.url));
   }
 
   if (AUTH_ENTRY_PATHS.includes(pathname)) {

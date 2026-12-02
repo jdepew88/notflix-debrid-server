@@ -444,3 +444,81 @@ describe("provider signed with a certificate (JWKS, no shared secret)", () => {
     expect((await call(routes.me.GET, "/api/auth/me", { identity: signed({ ...ADMIN, exp: Math.floor(Date.now() / 1000) - 3600 }, "RS256", rsa.privateKey, "rsa-1") })).status).toBe(401);
   });
 });
+
+describe("authentik as the only sign-in, and an authentik owner", () => {
+  const OWNER = { sub: "sub-owner-7", preferred_username: "owner.person", email: "owner@example.test", name: "Owner", groups: ["notflix-viewers"] };
+  const passwordOff = (off: boolean) => runtime.updateConfig((c) => void (c.accounts.passwordSignIn = !off));
+
+  it("makes only explicitly listed people the owner; administrators and groups never are", async () => {
+    const alerts = await import("@/app/api/config/alerts/route");
+    enableAuthentik({ ownerUsers: [] });
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: OWNER })).body).toMatchObject({ user: { role: "user" } });
+    expect((await call(alerts.GET, "/api/config/alerts", { identity: ADMIN })).status).toBe(403);
+    // Listed by user id: owner, so owner-only settings open without the Notflix password.
+    enableAuthentik({ ownerUsers: ["SUB-OWNER-7"] });
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: OWNER })).body).toMatchObject({ user: { role: "owner", isAdmin: true, canManageProfiles: true } });
+    expect((await call(alerts.GET, "/api/config/alerts", { identity: OWNER })).status).toBe(200);
+    // Listing a group name does nothing; an administrator stays an administrator.
+    enableAuthentik({ ownerUsers: ["notflix-admins"] });
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: ADMIN })).body).toMatchObject({ user: { role: "admin" } });
+    expect((await call(alerts.GET, "/api/config/alerts", { identity: ADMIN })).status).toBe(403);
+    // By email; the plain headers alone still mean nothing.
+    enableAuthentik({ ownerUsers: ["owner@example.test"] });
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: OWNER })).body).toMatchObject({ user: { role: "owner" } });
+    expect((await call(alerts.GET, "/api/config/alerts", { extraHeaders: { "x-authentik-email": "owner@example.test", "x-authentik-uid": "sub-owner-7" } })).status).toBe(401);
+    // A valid owner token from a peer that is not the trusted proxy is ignored.
+    expect((await call(alerts.GET, "/api/config/alerts", { identity: OWNER, peer: "100.100.10.10" })).status).toBe(401);
+  });
+
+  it("an app the owner links gets administrator rights, never the owner's", async () => {
+    enableAuthentik({ ownerUsers: ["owner@example.test"] });
+    const tv: Jar = new Map();
+    const code = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Den TV", platform: "android-tv" }, { peer: "192.168.1.41" }))).body;
+    expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }, { identity: OWNER }))).status).toBe(200);
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.1.41" }))).status).toBe(200);
+    expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.1.41" })).body).toMatchObject({ user: { role: "admin", auth: "device" } });
+  });
+
+  it("with Notflix's own sign-in off: no password form, sign-in, sign-up or password session; authentik and linked apps work", async () => {
+    enableAuthentik({ ownerUsers: [] });
+    const status = await import("@/app/api/setup/status/route");
+    const signup = await import("@/app/api/auth/signup/route");
+    const password = await import("@/app/api/auth/password/route");
+    // An app linked through authentik before the switch keeps working.
+    const tv: Jar = new Map();
+    const code = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Phone", platform: "android" }, { peer: "100.64.0.7" }))).body;
+    await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }, { identity: VIEWER }));
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "100.64.0.7" }))).status).toBe(200);
+    // And one approved with a Notflix password session.
+    const pwTv: Jar = new Map();
+    const pwCode = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Old TV", platform: "android-tv" }, { peer: "192.168.1.42" }))).body;
+    expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: pwCode.userCode, approve: true }, { jar: ownerJar }))).status).toBe(200);
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: pwCode.deviceCode }, { jar: pwTv, peer: "192.168.1.42" }))).status).toBe(200);
+
+    passwordOff(true);
+    try {
+      expect((await call(routes.health.GET, "/api/health")).body).toMatchObject({ auth: ["device"] });
+      expect((await call(status.GET, "/api/setup/status")).body).toMatchObject({ passwordSignIn: false, signupOpen: false, signInUrl: "https://notflix.example.test" });
+      const login = await call(routes.login.POST, "/api/auth/login", POST({ name: "alex", password: "owner-password-1" }, { jar: new Map() }));
+      expect(login).toMatchObject({ status: 403, body: { code: "password_sign_in_off" } });
+      expect((await call(signup.POST, "/api/auth/signup", POST({ name: "newbie", password: "a-long-password-1" }))).body).toMatchObject({ code: "password_sign_in_off" });
+      expect((await call(password.POST, "/api/auth/password", POST({ current: "owner-password-1", next: "another-password-2" }, { jar: ownerJar }))).status).toBe(403);
+      // The existing password cookie and the password-approved app no longer sign anyone in.
+      expect((await call(routes.me.GET, "/api/auth/me", { jar: new Map(ownerJar) })).status).toBe(401);
+      expect((await call(routes.me.GET, "/api/auth/me", { jar: pwTv, peer: "192.168.1.42" })).status).toBe(401);
+      const pageReq = request("/profiles", { jar: new Map(ownerJar) });
+      expect((await proxy(pageReq)).headers.get("location")).toContain("/?next=%2Fprofiles");
+      expect((await proxy(request("/signup"))).headers.get("location")).toBe("http://localhost:8420/");
+      // authentik: straight on to the profile picker; the authentik-linked app still plays.
+      expect((await proxy(request("/", { identity: VIEWER }))).headers.get("location")).toBe("http://localhost:8420/profiles");
+      expect((await call(routes.me.GET, "/api/auth/me", { identity: VIEWER })).status).toBe(200);
+      expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "100.64.0.7" })).body).toMatchObject({ user: { auth: "device", identityVerified: true } });
+      // Without authentik in front (LAN / VPN address) there is still no way in without an identity.
+      expect((await call(routes.me.GET, "/api/auth/me", { peer: "192.168.1.50", extraHeaders: { "x-authentik-username": "alex" } })).status).toBe(401);
+    } finally {
+      passwordOff(false);
+    }
+    // Turning it back on restores the password sign-in (sessions were never deleted).
+    expect((await call(routes.me.GET, "/api/auth/me", { jar: new Map(ownerJar) })).status).toBe(200);
+  });
+});

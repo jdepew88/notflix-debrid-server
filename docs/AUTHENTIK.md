@@ -39,6 +39,10 @@ who are not bound to the application are refused by the proxy before Notflix see
 or `authentik.accountId`. They choose a profile inside it. Each person's Notflix role comes from
 authentik:
 
+- People listed in `ownerUsers` (username, email or authentik user id) act as the **owner** of the
+  household account: server settings, credentials and everything an owner can do, without the Notflix
+  password. Only people listed by name count; groups never make anyone the owner. Add yourself with
+  `node scripts\notflix-cli.mjs authentik owner add <your authentik username or email>`.
 - People in `adminGroups`, or listed in `adminUsers` (username or email), are Notflix administrators.
 - Everyone else is a viewer. A viewer can browse, play, use Source and create profiles. A viewer cannot
   change a saved playback-quality preset, delete profiles, change PINs or maturity settings, or change
@@ -74,12 +78,39 @@ All of these checks run on the server, for every route.
    ```
 
    The settings are read for each request, so no restart is needed.
+   `node scripts\notflix-cli.mjs authentik check` shows whether a signature key is available (the
+   number of keys the provider publishes, and whether a secret is stored). With neither, nobody is
+   signed in through authentik and Notflix shows its own sign-in page.
    `node scripts\notflix-cli.mjs authentik disable` turns it off again.
 3. If your proxy does not connect from loopback, add its address with `--trusted-proxy <cidr>`. Only
    list addresses that nothing except the proxy can connect from.
 
 `--public-url` is the address people use through the proxy. Device sign-in links point there
 (`<public-url>/link`).
+
+## authentik as the only sign-in (optional)
+
+Where everyone signs in through authentik, Notflix's own username/password sign-in can be turned off:
+
+```powershell
+node scripts\notflix-cli.mjs authentik owner add <your authentik username or email>
+node scripts\notflix-cli.mjs accounts password-sign-in off
+```
+
+The command refuses while authentik cannot check signatures, so the server never ends up with no way
+in. Then:
+
+- The sign-in page never shows the password form. Through the proxy, an approved person goes straight
+  to the profile picker. Opened by a LAN or VPN address (no authentik in front), the page only links
+  to `--public-url`.
+- `/api/auth/login`, `/api/auth/signup` and `/api/auth/password` are refused. Existing password
+  sessions, and apps that were approved from a password session, stop working.
+- `GET /api/health` lists only `"device"`, so apps offer only device sign-in, approved through
+  authentik. Apps reach the server directly (LAN or VPN) with their own session after that.
+- Profile PINs and Kids restrictions are unchanged.
+
+`accounts password-sign-in on`, or `authentik disable`, turns the Notflix sign-in back on. The offline
+recovery commands (`accounts reset-password`, `accounts claim-owner`) keep working on the server.
 
 ## Device sign-in (TV and phone apps)
 
@@ -92,7 +123,7 @@ Apps on the local network talk to the server directly, not through the proxy. Th
    name on the `/link` page.
 3. The app polls `POST /api/auth/device/token` with its `deviceCode`. Once the device is approved, the
    app receives the same session cookie a browser gets. It is bound to a grant that carries the
-   approver's role, never more.
+   approver's role, never more, and never the owner's: an app the owner links is an administrator.
 
 The code is one-time and expires after 10 minutes. Code lookups and starts are rate limited. A linked
 device stays signed in for 30 days after it was last used.

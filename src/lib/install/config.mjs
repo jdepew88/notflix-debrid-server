@@ -20,7 +20,8 @@ export const SETUP_STEPS = /** @type {const} */ (["server", "owner", "metadata",
  * @property {{ port: number, allowLan: boolean, bindAddress: string, hostname: string, reverseProxy: boolean, publicUrl: string, name: string, advertise: boolean }} server
  * @property {{ cacheDirectory: string, cacheMaxGiB: number }} storage
  * @property {{ completed: boolean, completedAt: string | null, ownerCreatedAt: string | null, stepsDone: string[] }} setup
- * @property {{ allowSignup: boolean }} accounts
+ * @property {{ allowSignup: boolean, passwordSignIn: boolean }} accounts  passwordSignIn: Notflix's own
+ *   username/password sign-in (on by default). Turn it off only where authentik is the sign-in.
  * @property {{ tmdbValidatedAt: string | null }} metadata
  * @property {{ provider: "real-debrid", validatedAt: string | null, account: string | null, sources: { torrentio: boolean, peerflix: boolean, custom: boolean } }} debrid
  * @property {{ checkedAt: string | null }} hardware
@@ -43,6 +44,8 @@ export const SETUP_STEPS = /** @type {const} */ (["server", "owner", "metadata",
  * @property {string} accountId       Notflix account approved viewers use ("" = the owner's account)
  * @property {string[]} adminGroups    authentik groups whose members are Notflix administrators
  * @property {string[]} adminUsers     authentik usernames or emails that are Notflix administrators
+ * @property {string[]} ownerUsers     authentik usernames, emails or user ids (sub) that act as the owner of
+ *   the household account (server settings and credentials). People only, never groups.
  * @property {string[]} viewerGroups   if not empty, only members of these groups may use Notflix
  */
 
@@ -65,11 +68,11 @@ export function defaultServerConfig(dataDir) {
     },
     storage: { cacheDirectory: installPaths(dataDir).defaultCacheDir, cacheMaxGiB: DEFAULT_CACHE_GIB },
     setup: { completed: false, completedAt: null, ownerCreatedAt: null, stepsDone: [] },
-    accounts: { allowSignup: false },
+    accounts: { allowSignup: false, passwordSignIn: true },
     metadata: { tmdbValidatedAt: null },
     debrid: { provider: "real-debrid", validatedAt: null, account: null, sources: { torrentio: true, peerflix: false, custom: false } },
     hardware: { checkedAt: null },
-    authentik: { enabled: false, publicUrl: "", trustedProxies: ["127.0.0.1/32", "::1/128"], issuer: "", audience: "", jwksUrl: "", accountId: "", adminGroups: [], adminUsers: [], viewerGroups: [] },
+    authentik: { enabled: false, publicUrl: "", trustedProxies: ["127.0.0.1/32", "::1/128"], issuer: "", audience: "", jwksUrl: "", accountId: "", adminGroups: [], adminUsers: [], ownerUsers: [], viewerGroups: [] },
   };
 }
 
@@ -92,6 +95,7 @@ function normalizeAuthentik(raw, d) {
     accountId: typeof r.accountId === "string" && /^[A-Za-z0-9-]{1,64}$/.test(r.accountId) ? r.accountId : "",
     adminGroups: names(r.adminGroups),
     adminUsers: names(r.adminUsers),
+    ownerUsers: names(r.ownerUsers),
     viewerGroups: names(r.viewerGroups),
   };
 }
@@ -147,7 +151,7 @@ export function normalizeServerConfig(raw, dataDir) {
       ownerCreatedAt: iso(su.ownerCreatedAt),
       stepsDone: Array.isArray(su.stepsDone) ? su.stepsDone.filter((/** @type {unknown} */ x) => typeof x === "string" && SETUP_STEPS.includes(/** @type {any} */ (x))) : [],
     },
-    accounts: { allowSignup: bool(r.accounts?.allowSignup, false) },
+    accounts: { allowSignup: bool(r.accounts?.allowSignup, false), passwordSignIn: bool(r.accounts?.passwordSignIn, true) },
     metadata: { tmdbValidatedAt: iso(r.metadata?.tmdbValidatedAt) },
     debrid: {
       provider: "real-debrid",

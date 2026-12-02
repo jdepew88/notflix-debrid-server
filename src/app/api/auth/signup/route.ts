@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createUser, roleOf } from "@/lib/users";
-import { createSessionToken, sessionCookieOptions } from "@/lib/auth";
+import { PASSWORD_SIGN_IN_OFF, createSessionToken, passwordSignInEnabled, sessionCookieOptions } from "@/lib/auth";
 import { clearedProfileCookie } from "@/lib/session";
 import { serverConfig } from "@/lib/install/runtime";
 import { SIGNUP_PER_ADDRESS, clientAddress, recordHit, retryAfter, tooManyAttempts } from "@/lib/rate-limit";
@@ -12,6 +12,7 @@ import { SIGNUP_PER_ADDRESS, clientAddress, recordHit, retryAfter, tooManyAttemp
  */
 export async function POST(request: NextRequest) {
   const cfg = serverConfig();
+  if (!passwordSignInEnabled()) return NextResponse.json(PASSWORD_SIGN_IN_OFF, { status: 403 });
   if (!cfg.setup.completed) {
     return NextResponse.json({ error: "This server is not set up yet.", code: "setup_required" }, { status: 403 });
   }

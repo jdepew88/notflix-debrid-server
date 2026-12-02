@@ -31,8 +31,10 @@ export interface ProxyIdentity {
   email: string | null;
   name: string | null;
   groups: string[];
-  /** In `adminGroups` or `adminUsers`. */
+  /** In `adminGroups` or `adminUsers` (always true for an owner). */
   admin: boolean;
+  /** Listed by username, email or user id in `ownerUsers`: acts as the household account's owner. */
+  owner: boolean;
   /** JWT expiry, ms since epoch. */
   expiresAt: number;
 }
@@ -232,7 +234,13 @@ export function identityFromClaims(claims: Record<string, unknown>, cfg = server
   const groups = strings(claims.groups).map((g) => g.trim()).filter(Boolean).slice(0, 200);
   if (cfg.viewerGroups.length && !groups.some((g) => cfg.viewerGroups.includes(g))) return null;
   const adminUsers = cfg.adminUsers.map(lower);
+  const ownerUsers = (cfg.ownerUsers ?? []).map(lower);
+  const owner =
+    ownerUsers.includes(lower(subject)) ||
+    ownerUsers.includes(lower(username)) ||
+    (email !== null && ownerUsers.includes(lower(email)));
   const admin =
+    owner ||
     groups.some((g) => cfg.adminGroups.includes(g)) ||
     adminUsers.includes(lower(username)) ||
     (email !== null && adminUsers.includes(lower(email)));
@@ -243,6 +251,7 @@ export function identityFromClaims(claims: Record<string, unknown>, cfg = server
     name: typeof claims.name === "string" ? claims.name.trim().slice(0, 100) || null : null,
     groups,
     admin,
+    owner,
     expiresAt: (claims.exp as number) * 1000,
   };
 }
@@ -257,7 +266,7 @@ const CACHE_MAX = 500;
 function configKey(): string {
   const c = serverConfig().authentik;
   const secret = authentikSecret();
-  return JSON.stringify([c.enabled, c.issuer, c.audience, c.jwksUrl, c.adminGroups, c.adminUsers, c.viewerGroups, createHmac("sha256", "k").update(secret).digest("hex")]);
+  return JSON.stringify([c.enabled, c.issuer, c.audience, c.jwksUrl, c.adminGroups, c.adminUsers, c.ownerUsers, c.viewerGroups, createHmac("sha256", "k").update(secret).digest("hex")]);
 }
 
 /**

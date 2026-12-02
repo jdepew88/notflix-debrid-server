@@ -44,7 +44,7 @@ export function AccountPanel() {
         <h2 className="text-xl font-semibold">Account</h2>
         {user && (
           <span className="flex items-center gap-2 text-sm">
-            <span className="text-netflix-light-gray">{user.name}</span>
+            <span className="text-netflix-light-gray">{user.displayName ?? user.name}</span>
             <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs" data-testid="account-role">
               {ROLE_LABEL[user.role ?? "user"]}
             </span>
@@ -59,6 +59,11 @@ export function AccountPanel() {
         </span>
       </Link>
 
+      {user?.auth && user.auth !== "password" ? (
+        <p className="text-sm text-netflix-light-gray" data-testid="account-signin-kind">
+          {user.auth === "authentik" ? "You're signed in through authentik. Change your sign-in there." : "This app is linked to your Notflix account. Sign out to unlink it."}
+        </p>
+      ) : (
       <form onSubmit={changePassword} className="space-y-3" aria-labelledby="change-password-heading">
         <h3 id="change-password-heading" className="flex items-center gap-2 font-medium">
           <KeyRound className="h-4 w-4" /> Change password
@@ -84,7 +89,7 @@ export function AccountPanel() {
           {message && <p role="status" className={`text-sm ${message.ok ? "text-green-400" : "text-amber-400"}`}>{message.text}</p>}
         </div>
       </form>
-
+      )}
     </section>
   );
 }

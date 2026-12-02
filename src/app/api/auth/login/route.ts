@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateUser, plausiblePassword, roleOf } from "@/lib/users";
-import { createSessionToken, sessionCookieOptions } from "@/lib/auth";
+import { PASSWORD_SIGN_IN_OFF, createSessionToken, passwordSignInEnabled, sessionCookieOptions } from "@/lib/auth";
 import { clearedProfileCookie } from "@/lib/session";
 import {
   LOGIN_PER_ACCOUNT,
@@ -37,6 +37,9 @@ export async function POST(request: NextRequest) {
     formPost
       ? seeOther(`/?error=${status === 429 ? "rate_limited" : ERROR_CODES[message] ?? "failed"}`)
       : NextResponse.json({ error: message }, { status, ...extra });
+  if (!passwordSignInEnabled()) {
+    return formPost ? seeOther("/?error=password_off") : NextResponse.json(PASSWORD_SIGN_IN_OFF, { status: 403 });
+  }
 
   try {
     let name = "";

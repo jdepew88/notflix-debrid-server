@@ -3,6 +3,8 @@ import { getViewer } from "@/lib/auth";
 import { hasOwner } from "@/lib/users";
 import { SETUP_COOKIE, validSetupToken } from "@/lib/config-access";
 import { ensureInitialized, serverConfig } from "@/lib/install/runtime";
+import { passwordSignInEnabled } from "@/lib/auth";
+import { authentikActive } from "@/lib/proxy-identity";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +24,9 @@ export async function GET(request: NextRequest) {
     signedInAsOwner: viewer?.role === "owner",
     stepsDone: viewer?.role === "owner" || !owner ? cfg.setup.stepsDone : [],
     // For the sign-in page: whether to offer "Create an account".
-    signupOpen: cfg.setup.completed && cfg.accounts.allowSignup,
+    signupOpen: cfg.setup.completed && cfg.accounts.allowSignup && passwordSignInEnabled(),
+    // false where authentik is the only sign-in: the page then links to `signInUrl` instead of a form.
+    passwordSignIn: passwordSignInEnabled(),
+    signInUrl: !passwordSignInEnabled() && authentikActive() ? cfg.authentik.publicUrl || null : null,
   });
 }

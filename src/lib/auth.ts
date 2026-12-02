@@ -97,9 +97,22 @@ export function authentikAccount(): UserAccount | null {
   return (id ? getUserById(id) : null) ?? ownerAccount();
 }
 
-/** Role an authentik identity gets: administrator only when explicitly listed, otherwise a viewer. */
-export function authentikRole(identity: ProxyIdentity): AccountRole {
+/**
+ * Role an authentik identity gets: the owner only when listed in `ownerUsers` and the household
+ * account is the owner's; administrator only when explicitly listed; otherwise a viewer.
+ */
+export function authentikRole(identity: ProxyIdentity, account: UserAccount | null = authentikAccount()): AccountRole {
+  if (identity.owner && account && roleOf(account) === "owner") return "owner";
   return identity.admin ? "admin" : "user";
+}
+
+/**
+ * Notflix's own username/password sign-in. On by default; a server where authentik is the only
+ * sign-in turns it off (`accounts.passwordSignIn`), and then password sessions, password-approved
+ * devices and the sign-in, sign-up and password routes are refused.
+ */
+export function passwordSignInEnabled(): boolean {
+  return serverConfig().accounts.passwordSignIn !== false;
 }
 
 /**
@@ -111,7 +124,7 @@ async function sessionContext(): Promise<SessionContext | null> {
   const identity = await identityFromHeaders(await headers());
   if (identity) {
     const user = authentikAccount();
-    return user ? { user, role: authentikRole(identity), auth: { kind: "authentik", identity } } : null;
+    return user ? { user, role: authentikRole(identity, user), auth: { kind: "authentik", identity } } : null;
   }
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
@@ -123,12 +136,14 @@ async function sessionContext(): Promise<SessionContext | null> {
   if (parsed.grant) {
     const grant = getGrant(parsed.grant);
     if (!grant || grant.revokedAt || grant.userId !== user.id) return null;
+    if (grant.via === "password" && !passwordSignInEnabled()) return null;
     touchGrant(grant.id);
     // Never more than the account itself has.
     const role = roleOf(user) === "user" ? "user" : grant.role;
     return { user, role, auth: { kind: "device", grant, exp: parsed.exp } };
   }
   if ((user.sessionVersion ?? 0) !== parsed.version) return null;
+  if (!passwordSignInEnabled()) return null;
   return { user, role: roleOf(user), auth: { kind: "password" } };
 }
 
@@ -173,6 +188,12 @@ export async function getViewer(): Promise<Viewer | null> {
   const maturity = profile ? profileMaturity(profile) : strictestLevel(state.profiles.map(profileMaturity));
   return { user, role: ctx.role, auth: ctx.auth, state, profile, maturity };
 }
+
+/** Answer of the password routes where authentik is the only sign-in. */
+export const PASSWORD_SIGN_IN_OFF = {
+  error: "This Notflix server signs in through authentik. Open it at its usual web address.",
+  code: "password_sign_in_off",
+} as const;
 
 const UNAUTHORIZED = () => NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
