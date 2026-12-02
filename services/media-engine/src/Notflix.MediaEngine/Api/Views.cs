@@ -7,6 +7,10 @@ namespace Notflix.MediaEngine.Api;
 public sealed class ProbeRequest
 {
     public string Ticket { get; set; } = "";
+    /// <summary>Optional: when given, the response also carries the playback decision this client would get
+    /// (the same pure decider sessions use), so the source picker can show Direct Play / Remux / … before playing.</summary>
+    public ClientCapabilities? Client { get; set; }
+    public PlaybackPreferences? Preferences { get; set; }
 }
 
 public sealed class CreateSessionRequest

@@ -211,7 +211,7 @@ app.MapPost("/sessions", async (CreateSessionRequest req, TicketValidator ticket
 });
 
 // Probe-only (source selector): verified container/codecs/languages without starting a stream.
-app.MapPost("/probe", async (ProbeRequest req, TicketValidator tickets, SourceGuard guard, MediaProber prober, SessionManager sessions, HttpContext ctx) =>
+app.MapPost("/probe", async (ProbeRequest req, TicketValidator tickets, SourceGuard guard, MediaProber prober, SessionManager sessions, HardwareCapabilitiesProvider hw, HttpContext ctx) =>
 {
     try
     {
@@ -223,10 +223,19 @@ app.MapPost("/probe", async (ProbeRequest req, TicketValidator tickets, SourceGu
         else { input = (await guard.ValidateUrlAsync(ticket.Source.Url)).AbsoluteUri; remote = true; }
         var sw = Stopwatch.StartNew();
         var probe = await prober.ProbeAsync(input, remote, ctx.RequestAborted);
+        var probeMs = sw.ElapsedMilliseconds;
+        // Optional prediction: exactly what a session for this client would decide (no stream is started).
+        object? prediction = null;
+        if (req.Client is not null && probe.Video is not null)
+        {
+            var d = PlaybackDecider.Decide(probe, req.Client, req.Preferences ?? new PlaybackPreferences(), await hw.GetAsync(), options);
+            prediction = new { mode = d.Mode.ToString(), modeLabel = d.ModeLabel, video = d.Video.ToString(), audio = d.Audio.ToString(), height = d.OutputHeight, reasons = d.Reasons };
+        }
         return Results.Json(new
         {
-            probeMs = sw.ElapsedMilliseconds,
+            probeMs,
             source = Views.SourceView(probe, ticket.Source, remote ? Path.GetFileName(new Uri(input).AbsolutePath) : Path.GetFileName(input)),
+            prediction,
         });
     }
     catch (Exception ex) when (ex is not OperationCanceledException)

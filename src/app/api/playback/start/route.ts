@@ -3,28 +3,10 @@ import { getViewer } from "@/lib/auth";
 import { isRestricted } from "@/lib/maturity";
 import { RESTRICTED_RESPONSE, titleAllowed } from "@/lib/maturity-server";
 import { mergeSettingsForServerOps } from "@/lib/settings";
-import { startPlayback, type ClientCapabilities } from "@/lib/playback-orchestrator";
+import { startPlayback } from "@/lib/playback-orchestrator";
+import { sanitizeCaps } from "@/lib/client-caps";
 
 export const dynamic = "force-dynamic";
-
-const CODEC = /^[a-z0-9_]{2,16}$/;
-
-function sanitizeCaps(raw: unknown): ClientCapabilities {
-  const r = (raw ?? {}) as Record<string, unknown>;
-  const list = (v: unknown, fallback: string[]) =>
-    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && CODEC.test(x)).slice(0, 16) : fallback;
-  return {
-    directVideo: list(r.directVideo, ["h264"]),
-    directAudio: list(r.directAudio, ["aac", "mp3"]),
-    mseVideo: list(r.mseVideo, ["h264"]),
-    mseAudio: list(r.mseAudio, ["aac", "mp3"]),
-    tenBit: list(r.tenBit, []),
-    hdrDisplay: r.hdrDisplay === true,
-    mse: r.mse !== false,
-    nativeHls: r.nativeHls === true,
-    maxHeight: typeof r.maxHeight === "number" && r.maxHeight > 0 ? Math.min(4320, r.maxHeight) : undefined,
-  };
-}
 
 const int = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : undefined);
 

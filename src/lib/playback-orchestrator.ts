@@ -2,6 +2,7 @@ import "server-only";
 import {
   EngineRequestError,
   EngineUnavailableError,
+  engineFetch,
   engineJson,
   mintTicket,
   type TicketSource,
@@ -12,14 +13,20 @@ import { DebridError } from "./real-debrid-api";
 import { debridProvider, enabledSourceAddons } from "./debrid";
 import {
   NotCachedError,
+  candidateFacts,
   describeProbeError,
   fileNameFromUrl,
   listCandidates,
   probeCandidate,
+  refreshCandidateLimit,
   sourceHash,
   type CandidateList,
+  type SourceCandidate,
+  type VerifiedSource,
 } from "./source-candidates";
 import { candidateScore, type RankingPreferences } from "./source-ranking";
+import { evaluateLimits, hasLimits, sourceQualityLimits, type LimitVerdict, type SourceQualityLimits } from "./source-quality";
+import type { StremioStream } from "./stremio-streams";
 import { getProfilePreferences } from "./users";
 import { orderedAudioLanguages, type ProfilePreferences } from "./profile-preferences";
 import { registerStreamUrl, buildProxyStreamPath } from "./stream-sessions";
@@ -106,6 +113,19 @@ export interface StartPlaybackResult {
   audio: { selectedLanguage: string | null; matched: boolean | null; available: string[]; preferred: string[] };
   timing: { resolveMs: number; linkMs: number; engineMs: number; totalMs: number; probeMs?: number };
   notices: string[];
+  /** The profile's Source quality and how the chosen release relates to it. */
+  sourceQuality?: SourceQualitySummary;
+}
+
+export interface SourceQualitySummary {
+  preset: string;
+  label: string;
+  /** Verdict for the release that is playing ("outside" only when the viewer chose it explicitly). */
+  status?: LimitVerdict["status"];
+  reasons?: string[];
+  /** Releases left out by the limits (automatic selection). */
+  outside?: number;
+  unknown?: number;
 }
 
 export interface StartPlaybackFailure {
@@ -114,6 +134,62 @@ export interface StartPlaybackFailure {
   code: string;
   item?: MediaItem;
   details: string[];
+  sourceQuality?: SourceQualitySummary;
+}
+
+/** How many unknown-size/resolution releases automatic selection may verify (ffprobe) per start. */
+const MAX_LIMIT_PROBES = 3;
+
+/**
+ * Automatic selection under a profile's Source quality limits. Releases whose resolution or per-file
+ * size is unknown are verified through the engine (bounded, in parallel) when they rank high enough
+ * to matter; those still unknown afterwards are left for explicit selection ("Show all options").
+ * Returns the eligible candidates in their ranked order; the playable list and its indices are untouched.
+ */
+export async function gateCandidatesByLimits(
+  listed: CandidateList,
+  limits: SourceQualityLimits,
+  request: { season?: number; episode?: number },
+  verify: (stream: StremioStream) => Promise<VerifiedSource>
+): Promise<{ eligible: SourceCandidate[]; outside: number; unknown: number }> {
+  if (!hasLimits(limits)) return { eligible: listed.candidates, outside: 0, unknown: 0 };
+  // Verify unknowns that rank above the 4th already-eligible release (only those could be picked).
+  const toVerify: SourceCandidate[] = [];
+  let within = 0;
+  for (const c of listed.candidates) {
+    if (within >= 4 || toVerify.length >= MAX_LIMIT_PROBES) break;
+    if (c.limit.status === "within") within++;
+    else if (c.limit.status === "unknown" && !c.verified && !c.verifyError) toVerify.push(c);
+  }
+  await Promise.all(
+    toVerify.map((c) =>
+      verify(listed.playable[c.index])
+        .then(
+          (v) => { c.verified = v; },
+          (err) => { c.verifyError = describeProbeError(err); }
+        )
+        .then(() => { refreshCandidateLimit(c, listed.playable[c.index], limits, request.season, request.episode); })
+    )
+  );
+  return {
+    eligible: listed.candidates.filter((c) => c.limit.status === "within"),
+    outside: listed.candidates.filter((c) => c.limit.status === "outside").length,
+    unknown: listed.candidates.filter((c) => c.limit.status === "unknown").length,
+  };
+}
+
+/** Limit verdict for the file an engine session actually opened (more reliable than the listing). */
+export function sessionLimitVerdict(
+  stream: StremioStream,
+  source: Record<string, unknown>,
+  limits: SourceQualityLimits,
+  season?: number,
+  episode?: number
+): LimitVerdict {
+  const video = source.video as { width?: number; height?: number } | null | undefined;
+  const fileSize = typeof source.fileSize === "number" ? source.fileSize : null;
+  const verified = { fileSize, video: video && (video.width || video.height) ? { width: video.width ?? 0, height: video.height ?? 0 } : null };
+  return evaluateLimits(candidateFacts(stream, verified, season, episode), limits);
 }
 
 /** Effective preferences for this request: profile prefs (with per-title memory) over server defaults. */
@@ -142,6 +218,12 @@ function enginePreferences(input: StartPlaybackInput, settings: ServerSettings, 
     preferOriginalAudio: prefs.preferOriginalAudio,
     originalLanguage: item?.originalLanguage,
   };
+}
+
+/** Engine preferences a session for this profile would use (source picker playback-mode predictions). */
+export function predictionPreferences(userId: string, profileId: string | undefined, watchId: string, settings: ServerSettings) {
+  const input = { userId, profileId, watchId } as StartPlaybackInput;
+  return enginePreferences(input, settings, resolvePreferences(input, settings));
 }
 
 /**
@@ -251,6 +333,7 @@ async function finish(
     tried: number;
     timing: StartPlaybackResult["timing"];
     notices: string[];
+    sourceQuality?: SourceQualitySummary;
   }
 ): Promise<StartPlaybackResult> {
   const { token, ...session } = created;
@@ -300,6 +383,7 @@ async function finish(
     },
     timing: meta.timing,
     notices: meta.notices,
+    sourceQuality: meta.sourceQuality,
   };
 }
 
@@ -352,6 +436,8 @@ export async function startPlayback(
   const timing: StartPlaybackResult["timing"] = { resolveMs: 0, linkMs: 0, engineMs: 0, totalMs: 0 };
   const provider = debridProvider();
   const prefs = resolvePreferences(input, settings);
+  const limits = sourceQualityLimits(prefs.sourceQuality);
+  const quality: SourceQualitySummary = { preset: limits.preset, label: limits.label };
   const ranking: RankingPreferences = {
     maxResolution: input.maxResolution ?? settings.maxResolution,
     quality: settings.playbackQuality,
@@ -413,7 +499,7 @@ export async function startPlayback(
   const t0 = Date.now();
   let listed: Awaited<ReturnType<typeof listCandidates>> = null;
   try {
-    listed = await listCandidates(enriched, ranking);
+    listed = await listCandidates(enriched, ranking, { limits });
   } catch (err) {
     details.push(`Source search failed: ${err instanceof Error ? err.message : err}`);
   }
@@ -424,16 +510,41 @@ export async function startPlayback(
   } else {
     // Candidate order: an explicit pick, else the ranked list refined by probing the top few so
     // the chosen release actually carries the preferred audio language.
+    // Automatic selection (and its fallbacks) only considers releases within the profile's Source
+    // quality limits; an explicit pick from the source picker is the viewer's deliberate choice.
     let order: number[];
-    if (input.streamIndex != null) {
-      order = [input.streamIndex];
+    const automatic = input.streamIndex == null;
+    if (!automatic) {
+      order = [input.streamIndex!];
+      const chosen = listed.candidates.find((c) => c.index === input.streamIndex);
+      if (chosen && hasLimits(limits)) Object.assign(quality, { status: chosen.limit.status, reasons: chosen.limit.reasons });
     } else {
       const t1 = Date.now();
-      order = await stageCandidates(listed, enriched, ranking, { token: settings.realDebridToken, owner: input.userId, title: item?.title }, notices);
+      const probeOpts = { token: settings.realDebridToken, owner: input.userId, title: item?.title, season: enriched.season, episode: enriched.episode };
+      const gate = await gateCandidatesByLimits(listed, limits, enriched, (stream) => probeCandidate(stream, probeOpts));
+      Object.assign(quality, { outside: gate.outside, unknown: gate.unknown });
+      if (gate.eligible.length === 0) {
+        timing.probeMs = Date.now() - t1;
+        const parts = [
+          gate.outside ? `${gate.outside} release${gate.outside === 1 ? " is" : "s are"} outside the limits` : "",
+          gate.unknown ? `${gate.unknown} couldn't be measured` : "",
+        ].filter(Boolean);
+        return {
+          ok: false,
+          code: "outside-profile-limits",
+          error: `No release fits this profile's Source quality (${limits.label}).`,
+          item,
+          details: [`${parts.join(" and ") || "No releases were found"}. Choose a source and use Show all options to pick one anyway.`],
+          sourceQuality: quality,
+        };
+      }
+      order = await stageCandidates({ ...listed, candidates: gate.eligible }, enriched, ranking, { token: settings.realDebridToken, owner: input.userId, title: item?.title }, notices);
       timing.probeMs = Date.now() - t1;
+      if (hasLimits(limits)) quality.status = "within";
     }
 
     let tried = 0;
+    let rejectedByLimits = 0;
     for (const index of order) {
       const stream = listed.playable[index];
       const option = listed.options[index];
@@ -457,13 +568,25 @@ export async function startPlayback(
           created = await createEngineSession(input, settings, prefs, item, ticketSource(url));
         }
         timing.engineMs += Date.now() - t2;
+        // The engine has now measured the real file (the selected episode for a pack). If an automatic
+        // pick turns out to be over the limits, close it before the viewer sees it and try the next.
+        if (automatic && hasLimits(limits)) {
+          const verdict = sessionLimitVerdict(stream, created.source, limits, enriched.season, enriched.episode);
+          if (verdict.status === "outside") {
+            rejectedByLimits++;
+            details.push(`${option?.label ?? `Source ${index + 1}`}: outside this profile's Source quality once checked (${verdict.reasons.join("; ")})`);
+            await engineFetch(`/sessions/${created.id}`, { method: "DELETE", session: { token: created.token, owner: input.userId }, timeoutMs: 10_000 }).catch(() => undefined);
+            continue;
+          }
+        }
         timing.totalMs = Date.now() - started;
+        if (rejectedByLimits > 0) notices.push(`Skipped ${rejectedByLimits} release${rejectedByLimits === 1 ? "" : "s"} that turned out to be outside this profile's Source quality.`);
         if (tried > 1) notices.push(`Picked an alternate release after ${tried - 1} unavailable source(s).`);
         const withLanguage = listed.candidates.filter((c) => c.verified && c.verified.audioLanguages.some((l) => ranking.audioLanguages?.includes(l))).length;
         return finish(input, settings, prefs, created, {
           provider: "real-debrid", item, streamLabel: option?.label, quality: option?.quality,
           candidateIndex: index, sourceHash: sourceHash(stream.url), candidates: listed.playable.length,
-          alternativesWithLanguage: withLanguage, tried, timing, notices,
+          alternativesWithLanguage: withLanguage, tried, timing, notices, sourceQuality: quality,
         });
       } catch (err) {
         const d = describe(err);
@@ -484,8 +607,12 @@ export async function startPlayback(
     }
   }
 
+  if (!engineDown && listed?.playable.length && hasLimits(limits) && input.streamIndex == null) {
+    details.unshift(`Only releases within this profile's Source quality (${limits.label}) were tried. Choose a source and use Show all options for others.`);
+  }
   return {
     ok: false,
+    sourceQuality: hasLimits(limits) ? quality : undefined,
     error: engineDown
       ? "The media engine is offline. Restart Notflix from the launcher (Start-Notflix)."
       : details.find((d) => !/not configured/i.test(d)) ?? details[0] ?? "No playable source was found for this title.",

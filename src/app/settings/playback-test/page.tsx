@@ -109,6 +109,7 @@ function PlayerHarness({ session: initial, title: initialTitle, onClose }: { ses
           profileId={activeProfileId}
           client={detectClientCapabilities()}
           currentHash={`sample-${current.title}`}
+          currentMode={s.mode}
           onSelect={switchSource}
           onClose={() => setSourceOpen(false)}
         />

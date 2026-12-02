@@ -124,3 +124,25 @@ contract between the two repositories; `api` in both is bumped on breaking chang
 otflix.ps1 test -Browser` (`e2e/notifications.spec.ts`) | real Chrome: bell badge/popover, keyboard, read/unread/dismiss/mark all, persistence, empty/error states, history paging, profile isolation, title links and deep links, per-profile settings, permission granted → service worker → push message shown (DevTools), foreground fallback, permission revoked, refused permission never re-requested |
 | Windows install & onboarding | `node scripts/test-windows-install.mjs` | a fresh copy in a path with spaces/parentheses: `Setup-Notflix.cmd` twice (no reinstall), simulated missing tools / missing WinGet, `Start-Notflix.cmd` port conflicts, browser address, no duplicates, launcher lock, restart, interrupted setup resumed in real Chrome, official credential links, invalid credentials, owner-only reconfiguration, key replacement, hardware changes, owner credential warning, leak checks, `Stop-Notflix.cmd` with an active conversion, unrelated processes untouched |
 | Live Real-Debrid | `node scripts/test-live-debrid.mjs <url> <account> <password>` | your configured server: search, link resolution, engine session, bytes flowing (public-domain film by default) |
+
+## Source quality (per-profile release limits)
+
+Each profile stores `sourceQuality` in its preferences (`current` by default, so existing profiles
+are unchanged): a resolution ceiling plus a per-video-file size limit (decimal GB; "under" is
+strict, "4K Max · up to 70 GB" is inclusive). Shared logic lives in `src/lib/source-quality.ts`.
+
+- Facts per release, most reliable first: engine measurement (`/probe` or the session about to play),
+  `behaviorHints.videoSize`, then the listing. Listing sizes are binary units labelled "GB"
+  (measured: Torrentio "2.33 GB" = 2,501,234,897 bytes). A season-pack listing's size counts as the
+  episode's only when the listing names the file it plays; otherwise it is "unknown".
+- `POST /api/playback/start` (automatic selection, Try again, quality menu, next episode): only
+  releases within the limits are tried, including fallbacks. Unknowns that could be picked are
+  verified (max 3 probes); a session whose measured file turns out to be over the limits is closed
+  before the client sees it and the next release is tried. With nothing eligible it fails with
+  `code: "outside-profile-limits"`. An explicit `streamIndex` is the viewer's deliberate choice.
+- `GET /api/playback/sources` lists only releases within the limits by default (older clients,
+  including the TV app, honour the setting unchanged); `scope=all` returns every release with
+  `limit: {status: within|outside|unknown, reasons}` and `facts`. `index` always refers to the full
+  ranked list. `caps=<client capabilities JSON>` adds the engine's exact playback-mode `prediction`.
+- Engine `POST /probe` accepts optional `client` + `preferences` and then returns `prediction`
+  (`mode`: DirectPlay | Remux | AudioTranscode | VideoTranscode) from the same pure decider sessions use.

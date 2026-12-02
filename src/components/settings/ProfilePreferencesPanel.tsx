@@ -3,6 +3,7 @@
 import { useAppStore, useActivePreferences } from "@/lib/store";
 import { LANGUAGE_OPTIONS, type ProfilePreferences, type SubtitleStyle } from "@/lib/profile-preferences";
 import { ProfileAvatar } from "@/components/profile/ProfileAvatar";
+import { SOURCE_QUALITY_HELP, SOURCE_QUALITY_PRESETS, type SourceQualityPreset } from "@/lib/source-quality";
 
 function Select<T extends string>({ label, value, options, onChange, testId }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; testId?: string }) {
   return (
@@ -81,6 +82,22 @@ export function ProfilePreferencesPanel() {
         <Toggle label="Show subtitles by default" checked={prefs.subtitlesEnabled} onChange={(v) => set({ subtitlesEnabled: v })} testId="pref-subtitles-enabled" />
         <Toggle label="Show forced subtitles" hint="Foreign-language parts only, when the release provides them." checked={prefs.forcedSubtitles} onChange={(v) => set({ forcedSubtitles: v })} />
       </div>
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-netflix-gray">Playback</h3>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Select
+          label="Source quality"
+          value={prefs.sourceQuality}
+          options={SOURCE_QUALITY_PRESETS.map((p) => [p.preset, p.label] as [SourceQualityPreset, string])}
+          onChange={(v) => set({ sourceQuality: v })}
+          testId="pref-source-quality"
+        />
+        <p className="self-end text-xs text-netflix-gray sm:pb-2" data-testid="pref-source-quality-help">{SOURCE_QUALITY_HELP[prefs.sourceQuality]}</p>
+      </div>
+      <p className="mt-2 text-xs text-netflix-gray">
+        The highest resolution and largest file Notflix picks for this profile. Lower resolutions are always allowed.
+        Size is per video file (per episode in a season pack). Change Video Source can still show every option.
+      </p>
 
       <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-netflix-gray">Autoplay</h3>
       <div className="space-y-2">

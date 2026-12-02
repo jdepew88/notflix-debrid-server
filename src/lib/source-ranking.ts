@@ -7,6 +7,8 @@
  * (H.264/AAC MP4) get a small bonus because they direct-play with no server work.
  */
 
+import { parseSourceType, type SourceType } from "./source-quality";
+
 export interface StreamTraits {
   resolution: number | null;
   sizeGb: number | null;
@@ -18,6 +20,8 @@ export interface StreamTraits {
   remux: boolean;
   webSource: boolean;
   lowQualitySource: "cam" | "ts" | "scr" | null;
+  /** Release type from the name (CAM, WEB-DL, REMUX…): a hint, see source-quality.ts. */
+  sourceType: SourceType | null;
   audio: "aac" | "ac3" | "eac3" | "dts" | "truehd" | "atmos" | null;
   container: "mp4" | "mkv" | "avi" | null;
   seeders: number | null;
@@ -111,11 +115,15 @@ export function verifiedLanguageScore(verifiedLanguages: string[], untaggedTrack
 export function parseStreamTraits(text: string): StreamTraits {
   const t = text.toLowerCase();
   let resolution: number | null = null;
-  if (/\b(2160p|4k|uhd)\b/.test(t)) resolution = 2160;
+  // An explicit pixel count wins over "4K"/"UHD", which often names the source disc
+  // ("1080p UHD BluRay" is a 1080p encode of a 4K disc).
+  if (/\b2160p\b/.test(t)) resolution = 2160;
   else if (/\b1440p\b/.test(t)) resolution = 1440;
   else if (/\b1080p\b/.test(t)) resolution = 1080;
   else if (/\b720p\b/.test(t)) resolution = 720;
-  else if (/\b(480p|576p|sd)\b/.test(t)) resolution = 480;
+  else if (/\b(480p|576p)\b/.test(t)) resolution = 480;
+  else if (/\b(4k|uhd)\b/.test(t)) resolution = 2160;
+  else if (/\bsd\b/.test(t)) resolution = 480;
 
   let sizeGb: number | null = null;
   const size = /(\d+(?:\.\d+)?)\s*(gb|mb)\b/.exec(t);
@@ -132,9 +140,10 @@ export function parseStreamTraits(text: string): StreamTraits {
     videoCodec: /\b(x265|h\.?265|hevc)\b/.test(t) ? "hevc" : /\b(x264|h\.?264|avc)\b/.test(t) ? "h264" : /\bav1\b/.test(t) ? "av1" : /\b(xvid|divx|mpeg2|vc-?1)\b/.test(t) ? "other" : null,
     hdr: /\b(hdr|hdr10|hdr10\+|hlg)\b/.test(t),
     dolbyVision: /\b(dv|dovi|dolby\s?vision)\b/.test(t),
-    remux: /\bremux\b/.test(t),
+    remux: /\b(bd|uhd)?remux\b/.test(t),
     webSource: /\b(web-?dl|webrip|web)\b/.test(t),
     lowQualitySource: /\b(cam|camrip|hdcam)\b/.test(t) ? "cam" : /\b(telesync|hdts|ts|telecine|tc)\b/.test(t) ? "ts" : /\b(screener|scr|dvdscr)\b/.test(t) ? "scr" : null,
+    sourceType: parseSourceType(text),
     audio: /\batmos\b/.test(t) ? "atmos" : /\btruehd\b/.test(t) ? "truehd" : /\bdts/.test(t) ? "dts" : /\b(eac3|e-ac-3|ddp|dd\+)/.test(t) ? "eac3" : /\b(ac3|dd5\.1|dd)\b/.test(t) ? "ac3" : /\baac\b/.test(t) ? "aac" : null,
     container: /\.mp4\b|\bmp4\b/.test(t) ? "mp4" : /\.mkv\b|\bmkv\b/.test(t) ? "mkv" : /\.avi\b/.test(t) ? "avi" : null,
     seeders: seedMatch ? parseInt(seedMatch[1], 10) : null,

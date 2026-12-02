@@ -304,6 +304,7 @@ export default function WatchPage() {
 
   const sourceQuery = useMemo(
     () => ({
+      watchId: id,
       tmdbId: item?.tmdbId ?? watchTmdbId,
       type: watchMediaType,
       season: watchSeason,
@@ -311,7 +312,7 @@ export default function WatchPage() {
       seriesId: searchParams.get("seriesId") ?? undefined,
       title: searchParams.get("title") ?? item?.title,
     }),
-    [item, watchTmdbId, watchMediaType, watchSeason, watchEpisode, searchParams]
+    [id, item, watchTmdbId, watchMediaType, watchSeason, watchEpisode, searchParams]
   );
 
   const session = engine.state?.session ?? null;
@@ -415,19 +416,32 @@ export default function WatchPage() {
           />
         )}
         <p className="mb-2 text-xl font-semibold">{phase.message}</p>
+        {phase.code === "outside-profile-limits" && (
+          <p className="mb-2 max-w-md text-sm text-netflix-light-gray" data-testid="limits-error-help">
+            {phase.details[0] ?? "Every release is outside this profile’s limits."} You can change the limit in Settings → Profile preferences → Playback.
+          </p>
+        )}
         {phase.code === "engine-offline" && (
           <p className="mb-4 max-w-md text-sm text-netflix-light-gray">
             Notflix&apos;s media engine converts files for your browser. Start it on the Windows host and try again.
           </p>
         )}
         <div className="mt-4 flex flex-wrap justify-center gap-3">
-          <button type="button" onClick={() => void startPlayback()} className="rounded bg-white px-6 py-2 font-semibold text-black hover:bg-white/80">
-            Try again
-          </button>
-          {canPickSource && (
-            <button type="button" onClick={() => setSourceOpen(true)} className="rounded border border-white/40 px-6 py-2 hover:bg-white/10">
+          {phase.code === "outside-profile-limits" && canPickSource ? (
+            <button type="button" autoFocus onClick={() => setSourceOpen(true)} className="rounded bg-white px-6 py-2 font-semibold text-black hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black" data-testid="choose-source">
               Choose a source
             </button>
+          ) : (
+            <>
+              <button type="button" onClick={() => void startPlayback()} className="rounded bg-white px-6 py-2 font-semibold text-black hover:bg-white/80">
+                Try again
+              </button>
+              {canPickSource && (
+                <button type="button" onClick={() => setSourceOpen(true)} className="rounded border border-white/40 px-6 py-2 hover:bg-white/10" data-testid="choose-source">
+                  Choose a source
+                </button>
+              )}
+            </>
           )}
           <button type="button" onClick={() => router.back()} className="rounded border border-white/40 px-6 py-2 hover:bg-white/10">
             Go back
@@ -559,6 +573,7 @@ export default function WatchPage() {
           profileId={activeProfileId}
           client={detectClientCapabilities()}
           currentHash={result.sourceHash ?? null}
+          currentMode={session?.mode ?? null}
           onSelect={switchSource}
           onClose={() => setSourceOpen(false)}
         />

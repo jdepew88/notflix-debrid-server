@@ -6,6 +6,17 @@ import { fetchSortedTorrentStreams, type PlayResolveRequest } from "./play-resol
 import { resolveTorrentioStreamUrl } from "./torrentio";
 import { candidateScore, parseLanguageHints, parseStreamTraits, type RankingPreferences, type StreamTraits, type LanguageHints } from "./source-ranking";
 import type { StremioStream, StremioStreamOption } from "./stremio-streams";
+import { evaluateLimits, sourceFacts, type FactInput, type LimitVerdict, type SourceFacts, type SourceQualityLimits } from "./source-quality";
+
+/** The engine's playback decision for one client (same pure decider a session uses). */
+export interface PlaybackPrediction {
+  mode: "DirectPlay" | "Remux" | "AudioTranscode" | "VideoTranscode" | string;
+  modeLabel: string;
+  video: string;
+  audio: string;
+  height: number;
+  reasons: string[];
+}
 
 /** Verified stream facts from the media engine's ffprobe (never from the release name). */
 export interface VerifiedSource {
@@ -37,6 +48,26 @@ export interface SourceCandidate {
   verified: VerifiedSource | null;
   /** Why probing failed (link expired, not cached, engine offline…). */
   verifyError?: string;
+  /** Resolution and per-file size, with where each came from. */
+  facts: SourceFacts;
+  /** Verdict against the profile's Source quality limits. */
+  limit: LimitVerdict;
+  /** Exact playback mode for the requesting client, when the engine has decided it. */
+  prediction?: PlaybackPrediction | null;
+}
+
+/** Facts for one listing (verified data, when present, overrides the name). */
+export function candidateFacts(stream: StremioStream, verified: FactInput["verified"], season?: number, episode?: number): SourceFacts {
+  const text = `${stream.name ?? ""} ${stream.title ?? ""}`;
+  return sourceFacts({
+    title: stream.title ?? stream.name ?? "",
+    traits: parseStreamTraits(text),
+    addonFileBytes: typeof stream.behaviorHints?.videoSize === "number" ? stream.behaviorHints.videoSize : null,
+    fileName: typeof stream.behaviorHints?.filename === "string" ? stream.behaviorHints.filename : null,
+    verified,
+    season,
+    episode,
+  });
 }
 
 /** Stable identifier for a Torrentio/Peerflix stream URL: the info hash when present, else a digest. */
@@ -52,6 +83,19 @@ const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
 const linkCache = new Map<string, { url: string; at: number }>();
 const probeCache = new Map<string, VerifiedSource>();
 const probeInFlight = new Map<string, Promise<VerifiedSource>>();
+/** Predictions depend on the client and its preferences, so they are cached per (release, client). */
+const predictionCache = new Map<string, { at: number; prediction: PlaybackPrediction }>();
+
+/** Stable key for a client + engine preferences (what a prediction depends on). */
+export function predictionKey(client: unknown, enginePrefs: unknown): string {
+  return crypto.createHash("sha256").update(JSON.stringify([client ?? null, enginePrefs ?? null])).digest("hex").slice(0, 16);
+}
+
+export function cachedPrediction(stream: StremioStream, season: number | undefined, episode: number | undefined, key: string | undefined): PlaybackPrediction | null {
+  if (!key) return null;
+  const hit = predictionCache.get(`${sourceHash(stream.url!)}|${season ?? ""}|${episode ?? ""}|${key}`);
+  return hit && Date.now() - hit.at < PROBE_TTL_MS ? hit.prediction : null;
+}
 
 export class NotCachedError extends Error {}
 
@@ -88,21 +132,31 @@ export function fileNameFromUrl(u: string): string {
 /** Probes one release through the engine (cached for a day per release + episode). */
 export async function probeCandidate(
   stream: StremioStream,
-  opts: { token: string; owner: string; season?: number; episode?: number; title?: string }
+  opts: {
+    token: string; owner: string; season?: number; episode?: number; title?: string;
+    /** When given, also ask the engine what it would do for this client (cached per client). */
+    client?: unknown; enginePrefs?: unknown;
+  }
 ): Promise<VerifiedSource> {
   const key = `${sourceHash(stream.url!)}|${opts.season ?? ""}|${opts.episode ?? ""}`;
+  const pKey = opts.client ? predictionKey(opts.client, opts.enginePrefs) : undefined;
   const hit = probeCache.get(key);
-  if (hit && Date.now() - hit.probedAt < PROBE_TTL_MS) return hit;
-  const pending = probeInFlight.get(key);
+  const needPrediction = pKey != null && !cachedPrediction(stream, opts.season, opts.episode, pKey);
+  if (hit && Date.now() - hit.probedAt < PROBE_TTL_MS && !needPrediction) return hit;
+  const flightKey = pKey ? `${key}|${pKey}` : key;
+  const pending = probeInFlight.get(flightKey);
   if (pending) return pending;
 
   const task = (async () => {
     let url = await resolveDebridLink(stream.url!, opts.token, opts.season, opts.episode);
     const probe = async (u: string) =>
-      engineJson<{ probeMs: number; source: Record<string, unknown> }>("/probe", {
+      engineJson<{ probeMs: number; source: Record<string, unknown>; prediction?: PlaybackPrediction | null }>("/probe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticket: mintTicket({ kind: "url", url: u, provider: "real-debrid", fileName: fileNameFromUrl(u), title: opts.title }, opts.owner) }),
+        body: JSON.stringify({
+          ticket: mintTicket({ kind: "url", url: u, provider: "real-debrid", fileName: fileNameFromUrl(u), title: opts.title }, opts.owner),
+          ...(opts.client ? { client: opts.client, preferences: opts.enginePrefs } : {}),
+        }),
         timeoutMs: 40_000,
       });
     let res;
@@ -126,14 +180,18 @@ export async function probeCandidate(
       untaggedAudioTracks: s.untaggedAudioTracks ?? 0, probeMs: res.probeMs, probedAt: Date.now(),
     };
     probeCache.set(key, verified);
+    if (pKey && res.prediction) {
+      predictionCache.set(`${key}|${pKey}`, { at: Date.now(), prediction: res.prediction });
+      if (predictionCache.size > 4000) for (const [k, v] of predictionCache) if (Date.now() - v.at > PROBE_TTL_MS) predictionCache.delete(k);
+    }
     if (probeCache.size > 2000) for (const [k, v] of probeCache) if (Date.now() - v.probedAt > PROBE_TTL_MS) probeCache.delete(k);
     return verified;
   })();
-  probeInFlight.set(key, task);
+  probeInFlight.set(flightKey, task);
   try {
     return await task;
   } finally {
-    probeInFlight.delete(key);
+    probeInFlight.delete(flightKey);
   }
 }
 
@@ -152,13 +210,18 @@ export interface CandidateList {
  * Ranked releases for a title. Verified facts (when a release was probed before) outrank name hints.
  * Cheap: no network beyond the (cached) addon query.
  */
-export async function listCandidates(request: PlayResolveRequest, prefs: RankingPreferences): Promise<CandidateList | null> {
+export async function listCandidates(
+  request: PlayResolveRequest,
+  prefs: RankingPreferences,
+  opts: { limits?: SourceQualityLimits; predictionKey?: string } = {}
+): Promise<CandidateList | null> {
   const listed = await fetchSortedTorrentStreams({ ...request, ranking: prefs });
   if (!listed) return null;
   const candidates: SourceCandidate[] = listed.playable.map((stream, index) => {
     const option = listed.options[index];
     const text = `${stream.name ?? ""} ${stream.title ?? ""}`;
     const verified = cachedVerification(stream, request.season, request.episode);
+    const facts = candidateFacts(stream, verified, request.season, request.episode);
     return {
       index,
       label: option?.label ?? stream.title ?? "Release",
@@ -170,11 +233,21 @@ export async function listCandidates(request: PlayResolveRequest, prefs: Ranking
       hints: parseLanguageHints(text),
       score: candidateScore(text, prefs, verified),
       verified,
+      facts,
+      limit: opts.limits ? evaluateLimits(facts, opts.limits) : { status: "within", reasons: [], missing: [] },
+      prediction: cachedPrediction(stream, request.season, request.episode, opts.predictionKey),
     };
   });
   // Re-rank with verified knowledge; keep `index` pointing at the playable list.
   candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   return { ...listed, candidates };
+}
+
+/** Re-evaluates a candidate after new verified facts arrive (probe, or the session about to play). */
+export function refreshCandidateLimit(c: SourceCandidate, stream: StremioStream, limits: SourceQualityLimits, season?: number, episode?: number): SourceCandidate {
+  c.facts = candidateFacts(stream, c.verified, season, episode);
+  c.limit = evaluateLimits(c.facts, limits);
+  return c;
 }
 
 export function describeProbeError(err: unknown): string {

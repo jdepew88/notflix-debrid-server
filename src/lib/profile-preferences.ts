@@ -8,6 +8,7 @@ import {
   normalizeNotificationPreferences,
   type NotificationPreferences,
 } from "./notifications/preferences";
+import { DEFAULT_SOURCE_QUALITY, isSourceQualityPreset, type SourceQualityPreset } from "./source-quality";
 
 export type SubtitleSize = "small" | "medium" | "large" | "xlarge";
 export type SubtitleColor = "white" | "yellow" | "cyan";
@@ -49,6 +50,8 @@ export interface ProfilePreferences {
   subtitleOffsetMs: number;
   autoplayPreviews: boolean;
   autoplayNextEpisode: boolean;
+  /** Real-Debrid release limits (resolution ceiling + per-file size). "current" = no extra limits. */
+  sourceQuality: SourceQualityPreset;
   titlePrefs: Record<string, TitlePreferences>;
   /** What this profile is notified about (lib/notifications/preferences.ts). */
   notifications: NotificationPreferences;
@@ -67,6 +70,7 @@ export const DEFAULT_PROFILE_PREFERENCES: ProfilePreferences = {
   subtitleOffsetMs: 0,
   autoplayPreviews: false,
   autoplayNextEpisode: true,
+  sourceQuality: DEFAULT_SOURCE_QUALITY,
   titlePrefs: {},
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
 };
@@ -125,6 +129,8 @@ export function normalizeProfilePreferences(
       : base.subtitleOffsetMs,
     autoplayPreviews: bool(p.autoplayPreviews, base.autoplayPreviews),
     autoplayNextEpisode: bool(p.autoplayNextEpisode, base.autoplayNextEpisode),
+    // Profiles saved before this setting existed (or with an unknown value) keep the current behavior.
+    sourceQuality: isSourceQualityPreset(p.sourceQuality) ? p.sourceQuality : (base.sourceQuality ?? DEFAULT_SOURCE_QUALITY),
     titlePrefs,
     // Profiles saved before notifications existed get the defaults; a partial patch merges.
     notifications: normalizeNotificationPreferences(p.notifications, base.notifications ?? DEFAULT_NOTIFICATION_PREFERENCES),

@@ -5,6 +5,9 @@ export interface StremioStream {
   behaviorHints?: {
     bingeGroup?: string;
     notWebReady?: boolean;
+    /** Size in bytes of the video file this stream plays (Torrentio and others; per file, not per torrent). */
+    videoSize?: number;
+    filename?: string;
     proxyHeaders?: Record<string, string>;
   };
 }

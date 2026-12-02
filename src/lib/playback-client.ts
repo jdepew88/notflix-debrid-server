@@ -169,6 +169,8 @@ export interface StartPlaybackResponse {
   audio?: { selectedLanguage: string | null; matched: boolean | null; available: string[]; preferred: string[] };
   timing?: { resolveMs: number; linkMs: number; engineMs: number; totalMs: number; probeMs?: number };
   notices?: string[];
+  /** The profile's Source quality and how the playing release relates to it. */
+  sourceQuality?: { preset: string; label: string; status?: "within" | "outside" | "unknown"; reasons?: string[]; outside?: number; unknown?: number };
   error?: string;
   code?: string;
   details?: string[];
