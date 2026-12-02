@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { signOut } from "@/lib/auth-client";
 import { usePathname } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -66,9 +67,8 @@ export function Navbar() {
   const handleSignOut = async () => {
     // This browser stops receiving the account's pop-ups once signed out.
     await disableBrowserNotifications();
-    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     logoutLocal();
-    window.location.href = "/";
+    await signOut();
   };
 
   return (

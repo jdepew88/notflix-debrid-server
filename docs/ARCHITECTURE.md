@@ -125,11 +125,36 @@ otflix.ps1 test -Browser` (`e2e/notifications.spec.ts`) | real Chrome: bell badg
 | Windows install & onboarding | `node scripts/test-windows-install.mjs` | a fresh copy in a path with spaces/parentheses: `Setup-Notflix.cmd` twice (no reinstall), simulated missing tools / missing WinGet, `Start-Notflix.cmd` port conflicts, browser address, no duplicates, launcher lock, restart, interrupted setup resumed in real Chrome, official credential links, invalid credentials, owner-only reconfiguration, key replacement, hardware changes, owner credential warning, leak checks, `Stop-Notflix.cmd` with an active conversion, unrelated processes untouched |
 | Live Real-Debrid | `node scripts/test-live-debrid.mjs <url> <account> <password>` | your configured server: search, link resolution, engine session, bytes flowing (public-domain film by default) |
 
-## Source quality (per-profile release limits)
+## Source quality (per-profile playback-quality presets)
 
-Each profile stores `sourceQuality` in its preferences (`current` by default, so existing profiles
-are unchanged): a resolution ceiling plus a per-video-file size limit (decimal GB; "under" is
-strict, "4K Max · up to 70 GB" is inclusive). Shared logic lives in `src/lib/source-quality.ts`.
+Each profile stores a playback-quality preset as `sourceQuality` in its preferences. The preset is a
+resolution ceiling plus a size limit per video file, in decimal bytes with a strict "under". Shared
+logic lives in `src/lib/source-quality.ts`. There are four presets:
+
+| Preset | Ceiling | File size |
+| --- | --- | --- |
+| `720p` | 720p | under 1,900,000,000 bytes |
+| `1080p` | 1080p | under 4,900,000,000 bytes |
+| `4k` | 4K | under 7,000,000,000 bytes |
+| `4k-unlimited` | 4K | no limit, so no size check |
+
+- **New profiles** save `720p`. The creator can open the optional "Playback quality" control and pick
+  any of the four instead.
+- **Changes afterwards** are for administrators only: the `setSourceQuality` action in
+  `POST /api/user/profiles`. Ordinary preference saves (`PUT /api/user/state`) never change the
+  preset, whatever they send.
+- **Profiles with no saved value** (everything created before presets existed) behave as `current`:
+  no extra limits, as before.
+- **Preview-era values** (`720p-2gb`, `1080p-3gb`, `4k-10gb`, `4k-20gb`, `4k-max-70gb`) keep their
+  behavior. They are never remapped, and only an administrator replaces them with one of the four.
+- **API:** profiles sent to clients carry `sourceQuality` and `sourceQualityLabel`. Source listings
+  and playback results carry `sourceQuality.summary`, the one line shown to viewers ("Auto picks up
+  to 720p.").
+- **Play anyway** (an explicit `streamIndex` outside the limit) applies to that selection only. It
+  changes no preset, and the web app does not remember it as the title's preferred release.
+
+Sign-in through authentik, administrators from authentik groups, and device sign-in for the TV and
+phone apps are described in [AUTHENTIK.md](AUTHENTIK.md).
 
 - Facts per release, most reliable first: engine measurement (`/probe` or the session about to play),
   `behaviorHints.videoSize`, then the listing. Listing sizes are binary units labelled "GB"

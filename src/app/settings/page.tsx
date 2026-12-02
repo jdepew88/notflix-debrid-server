@@ -8,6 +8,7 @@ import { ProfilePreferencesPanel } from "@/components/settings/ProfilePreference
 import { NotificationSettingsPanel } from "@/components/settings/NotificationSettingsPanel";
 import { AccountPanel } from "@/components/settings/AccountPanel";
 import { AccountsAdminPanel } from "@/components/settings/AccountsAdminPanel";
+import { LinkedDevicesPanel } from "@/components/settings/LinkedDevicesPanel";
 import { DebridPanel, HardwarePanel, MetadataPanel, ServerPanel, SummaryList, type InstallSummary } from "@/components/setup/ConfigPanels";
 import { Button, Notice, Toggle, api, fieldClass } from "@/components/setup/ui";
 import type { AppSettings } from "@/lib/types";
@@ -223,8 +224,9 @@ export default function SettingsPage() {
         )}
 
         {isAdmin && (
-          <div id="accounts">
+          <div id="accounts" className="space-y-6">
             <AccountsAdminPanel />
+            <LinkedDevicesPanel />
           </div>
         )}
       </div>

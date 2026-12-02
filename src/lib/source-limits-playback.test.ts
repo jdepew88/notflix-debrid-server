@@ -231,7 +231,7 @@ describe("automatic selection honors the profile's Source quality", () => {
     const big = release("Movie.2023.2160p.REMUX\n💾 60 GB");
     profilePreset = "4k-20gb";
     const res = await play();
-    expect(res).toMatchObject({ ok: false, code: "outside-profile-limits", error: "No release fits this profile's Source quality (4K · under 20 GB)." });
+    expect(res).toMatchObject({ ok: false, code: "outside-profile-limits", error: "No video fits this profile's 4K limit. Open Source to try another video." });
     expect(res.ok ? "" : res.details[0]).toMatch(/1 release is outside the limits/);
 
     profilePreset = "4k-max-70gb";
@@ -265,5 +265,61 @@ describe("automatic selection honors the profile's Source quality", () => {
     profilePreset = "1080p-3gb";
     await play({ season: 2, episode: 1 });
     expect(playedId()).toBe(pack);
+  });
+});
+
+describe("the four Playback quality presets in automatic selection", () => {
+  it("720p: a file of exactly 1.9 GB is skipped; one byte less plays", async () => {
+    const over = release("Movie.2023.720p.WEB-DL.AAC.H.264-EXACT", { fileSize: 1_900_000_000 }, 1_900_000_000);
+    const under = release("Movie.2023.720p.WEB-DL.AAC.H.264-UNDER", { fileSize: 1_899_999_999 }, 1_899_999_999);
+    profilePreset = "720p";
+    const res = await play();
+    expect(res.ok && res.sourceQuality).toMatchObject({ preset: "720p", status: "within", summary: "Auto picks up to 720p." });
+    expect(playedId()).toBe(under);
+    expect(playedId()).not.toBe(over);
+  });
+
+  it("1080p: falls back from 4K to a 1080p file under 4.9 GB", async () => {
+    release("Movie.2023.2160p.WEB-DL.DDP5.1.H.265\n💾 6 GB");
+    release("Movie.2023.1080p.BluRay.REMUX\n💾 4.6 GB"); // 4.94 GB
+    const fits = release("Movie.2023.1080p.WEB-DL.H.264\n💾 4.5 GB"); // 4.83 GB
+    profilePreset = "1080p";
+    await play();
+    expect(playedId()).toBe(fits);
+  });
+
+  it("4K: skips a 98 GB REMUX for a 4K file under 7 GB", async () => {
+    release("Movie.2023.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD\n💾 91.3 GB", { fileSize: 98 * 1_000_000_000 });
+    const fits = release("Movie.2023.2160p.WEB-DL.DV.HDR.H.265\n💾 6.4 GB"); // 6.87 GB
+    profilePreset = "4k";
+    await play();
+    expect(playedId()).toBe(fits);
+  });
+
+  it("4K · No size limit: a 98 GB release is eligible and plays (the 4K tier refuses it)", async () => {
+    const huge = release("Movie.2023.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD\n💾 91.3 GB", { fileSize: 98 * 1_000_000_000 });
+    profilePreset = "4k";
+    expect(await play()).toMatchObject({ ok: false, code: "outside-profile-limits" });
+    profilePreset = "4k-unlimited";
+    const res = await play();
+    expect(res.ok && res.sourceQuality).toMatchObject({ preset: "4k-unlimited", status: "within" });
+    expect(playedId()).toBe(huge);
+  });
+
+  it("a choice outside the limit applies to that selection only; the next automatic pick follows the preset", async () => {
+    const hd = release("Movie.2023.720p.WEB-DL.AAC.H.264\n💾 1.1 GB");
+    release("Movie.2023.2160p.WEB-DL.DDP5.1.H.265\n💾 15 GB");
+    profilePreset = "720p";
+    const auto = await play();
+    expect(auto.ok).toBe(true);
+    expect(playedId()).toBe(hd);
+    // streamIndex is the release's place in the server's ranked list: the other index is the 4K one.
+    const autoIndex = auto.ok ? auto.candidateIndex! : -1;
+    const anyway = await play({ streamIndex: autoIndex === 0 ? 1 : 0 });
+    expect(anyway.ok && anyway.sourceQuality).toMatchObject({ status: "outside", reasons: ["4K is above 720p", "16.1 GB is not under 1.9 GB"] });
+    expect(playedId()).not.toBe(hd);
+    // Nothing was saved: the next automatic pick follows the 720p preset again.
+    await play();
+    expect(playedId()).toBe(hd);
   });
 });

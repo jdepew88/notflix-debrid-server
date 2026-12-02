@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
-import { Check, ImagePlus, Lock, Trash2, Upload, X } from "lucide-react";
+import { Check, ChevronDown, ImagePlus, Lock, Trash2, Upload, X } from "lucide-react";
 import { Dialog } from "@/components/ui/Dialog";
 import { ProfileAvatar } from "./ProfileAvatar";
 import { AvatarCropper, ACCEPTED_TYPES, checkAvatarFile } from "./AvatarCropper";
@@ -12,10 +12,19 @@ import {
   deleteProfile,
   setProfilePin,
   setProfileRestrictions,
+  setProfileSourceQuality,
   updateProfile,
   uploadAvatar,
   type CropRect,
 } from "@/lib/profile-client";
+import {
+  DEFAULT_NEW_PROFILE_QUALITY,
+  PROFILE_QUALITY_PRESETS,
+  SOURCE_QUALITY_HELP,
+  isSourceQualityPreset,
+  sourceQualityLimits,
+  type SourceQualityPreset,
+} from "@/lib/source-quality";
 import type { UserProfile } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
@@ -27,12 +36,16 @@ interface ProfileEditorProps {
   /** PIN already entered to unlock another protected profile for editing. */
   unlockPin?: string;
   canDelete?: boolean;
+  /** Administrator: may change a saved playback-quality preset (the server enforces this too). */
+  canManage?: boolean;
+  /** authentik identified this person: no account password is needed for their own changes. */
+  identityVerified?: boolean;
   onClose: () => void;
 }
 
 const DEFAULT_NEW_AVATARS = ["v2-animals-fox", "v2-space-astronaut", "v2-monsters-cyclops", "v2-sci-fi-android", "v2-mythical-dragon", "v2-portraits-headphones"];
 
-export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: ProfileEditorProps) {
+export function ProfileEditor({ mode, profile, unlockPin, canDelete, canManage = false, identityVerified = false, onClose }: ProfileEditorProps) {
   const titleId = useId();
   const nameId = useId();
   const passwordId = useId();
@@ -52,10 +65,17 @@ export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const savedQuality: SourceQualityPreset = isSourceQualityPreset(profile?.sourceQuality) ? profile.sourceQuality : "current";
+  const [quality, setQuality] = useState<SourceQualityPreset>(mode === "create" ? DEFAULT_NEW_PROFILE_QUALITY : savedQuality);
+  const [qualityOpen, setQualityOpen] = useState(false);
 
   const restrictionsChanged = mode === "edit" && (isKids !== Boolean(profile?.isKids) || maturity !== profileMaturity(profile));
   const pinChanged = mode === "edit" && (pinEnabled !== Boolean(profile?.hasPin) || (pinEnabled && pin.length > 0));
-  const passwordRequired = needPassword || restrictionsChanged || pinChanged || (mode === "create" && pinEnabled);
+  const qualityChanged = mode === "edit" && quality !== savedQuality;
+  // authentik-identified people are not asked for the account password: for their own new profile, or
+  // (administrators) for any change. Everyone else keeps the existing password rules.
+  const exempt = identityVerified && (mode === "create" || canManage);
+  const passwordRequired = !exempt && (needPassword || restrictionsChanged || pinChanged || (mode === "create" && pinEnabled));
 
   const previewAvatar =
     avatar.kind === "builtin" ? `builtin:${avatar.id}` : avatar.kind === "keep" ? profile?.avatar : undefined;
@@ -104,6 +124,8 @@ export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: 
           isKids,
           maturity,
           password: password || undefined,
+          sourceQuality: quality,
+          pin: pinEnabled ? pin : undefined,
         });
         if (!result.ok || !result.profile) {
           if (result.code === "password_required") setNeedPassword(true);
@@ -129,6 +151,13 @@ export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: 
             return;
           }
         }
+        if (qualityChanged && canManage) {
+          const result = await setProfileSourceQuality(profile.id, quality);
+          if (!result.ok) {
+            setError(result.error ?? "Could not change playback quality.");
+            return;
+          }
+        }
       }
       if (!target) return;
       if (avatar.kind === "upload" && avatar.crop) {
@@ -138,7 +167,7 @@ export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: 
           return;
         }
       }
-      if (pinChanged || (mode === "create" && pinEnabled)) {
+      if (pinChanged) {
         const result = await setProfilePin(target.id, pinEnabled ? pin : null, password);
         if (!result.ok) {
           setError(result.error ?? "Could not change the profile lock.");
@@ -286,6 +315,16 @@ export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: 
             )}
           </div>
 
+          <PlaybackQualityField
+            mode={mode}
+            value={quality}
+            saved={savedQuality}
+            open={qualityOpen}
+            canManage={canManage}
+            onToggle={() => setQualityOpen((o) => !o)}
+            onChange={setQuality}
+          />
+
           {passwordRequired && (
             <div>
               <label htmlFor={passwordId} className="mb-1.5 block text-sm text-netflix-light-gray">
@@ -426,6 +465,91 @@ export function ProfileEditor({ mode, profile, unlockPin, canDelete, onClose }: 
         </div>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * Playback quality. Creating: optional, collapsed behind "Playback quality" (default 720p), any of the
+ * four presets. Editing: administrators choose among the four; everyone else sees it read-only.
+ */
+function PlaybackQualityField({
+  mode,
+  value,
+  saved,
+  open,
+  canManage,
+  onToggle,
+  onChange,
+}: {
+  mode: "create" | "edit";
+  value: SourceQualityPreset;
+  saved: SourceQualityPreset;
+  open: boolean;
+  canManage: boolean;
+  onToggle: () => void;
+  onChange: (v: SourceQualityPreset) => void;
+}) {
+  const groupId = useId();
+  const current = sourceQualityLimits(value);
+  if (mode === "edit" && !canManage) {
+    return (
+      <div className="rounded-lg bg-white/[0.04] p-3 text-sm ring-1 ring-white/10" data-testid="profile-quality-readonly">
+        <span className="text-netflix-light-gray">Playback quality:</span> <span className="font-medium">{current.label}</span>
+        <p className="mt-1 text-xs text-netflix-gray">{SOURCE_QUALITY_HELP[value]} Only an administrator can change it.</p>
+      </div>
+    );
+  }
+  // A legacy value stays selected (and keeps its behavior) until an administrator picks a preset.
+  const options = PROFILE_QUALITY_PRESETS.some((p) => p.preset === saved) || mode === "create" ? PROFILE_QUALITY_PRESETS : [sourceQualityLimits(saved), ...PROFILE_QUALITY_PRESETS];
+  const showOptions = mode === "edit" || open;
+  return (
+    <div className="rounded-lg bg-white/[0.04] p-3 ring-1 ring-white/10">
+      {mode === "create" ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          aria-controls={groupId}
+          data-testid="profile-quality-toggle"
+          className="flex w-full items-center justify-between gap-3 rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          <span>
+            Playback quality <span className="text-netflix-light-gray">· {current.label}</span>
+          </span>
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} aria-hidden />
+        </button>
+      ) : (
+        <p className="text-sm">Playback quality</p>
+      )}
+      {showOptions && (
+        <div id={groupId} role="radiogroup" aria-label="Playback quality" className="mt-3 grid gap-2 sm:grid-cols-2" data-testid="profile-quality">
+          {options.map((p) => (
+            <label
+              key={p.preset}
+              className={cn(
+                "flex cursor-pointer gap-3 rounded-md px-3 py-2 ring-1 transition focus-within:ring-2 focus-within:ring-white",
+                value === p.preset ? "bg-white/10 ring-white/60" : "ring-white/10 hover:bg-white/5"
+              )}
+            >
+              <input
+                type="radio"
+                name={groupId}
+                value={p.preset}
+                checked={value === p.preset}
+                onChange={() => onChange(p.preset)}
+                data-testid={`profile-quality-${p.preset}`}
+                className="mt-1 h-4 w-4 accent-netflix-red"
+              />
+              <span>
+                <span className="block text-sm font-medium">{p.label}</span>
+                <span className="block text-xs text-netflix-gray">{SOURCE_QUALITY_HELP[p.preset]}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      {mode === "create" && !open && <p className="mt-1 text-xs text-netflix-gray">{SOURCE_QUALITY_HELP[value]}</p>}
+    </div>
   );
 }
 

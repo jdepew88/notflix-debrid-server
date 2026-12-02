@@ -69,32 +69,39 @@ async function hmacHex(payload: string): Promise<string> {
  * Session token: `userId.exp.version.sig`. `version` is the account's session version; changing a
  * password bumps it, which signs out every other browser. Tokens issued before versions existed
  * (`userId.exp.sig`) still parse, as version 0.
+ *
+ * A device linked through device sign-in (lib/device-auth.ts) gets `userId.exp.0.grantId.sig`: the
+ * grant on the server carries its role and can be revoked; the account's password version does not
+ * apply to it.
  */
 export async function createSessionToken(
   userId: string,
-  opts: { version?: number; remember?: boolean } = {}
+  opts: { version?: number; remember?: boolean; grant?: string; ttlMs?: number } = {}
 ): Promise<string> {
-  const exp = Date.now() + (opts.remember === false ? SHORT_SESSION_MS : SESSION_MS);
-  const payload = `${userId}.${exp}.${opts.version ?? 0}`;
+  const exp = Date.now() + (opts.ttlMs ?? (opts.remember === false ? SHORT_SESSION_MS : SESSION_MS));
+  if (opts.grant !== undefined && !/^g[a-f0-9]{24}$/.test(opts.grant)) throw new Error("Invalid grant id");
+  const payload = opts.grant ? `${userId}.${exp}.0.${opts.grant}` : `${userId}.${exp}.${opts.version ?? 0}`;
   const sig = await hmacHex(payload);
   return `${payload}.${sig}`;
 }
 
 export async function parseSessionToken(
   token: string
-): Promise<{ userId: string; version: number } | null> {
+): Promise<{ userId: string; version: number; exp: number; grant?: string } | null> {
   const parts = token.split(".");
-  if (parts.length !== 3 && parts.length !== 4) return null;
+  if (parts.length < 3 || parts.length > 5) return null;
   const [userId, expStr] = parts;
-  const versionStr = parts.length === 4 ? parts[2] : null;
+  const versionStr = parts.length >= 4 ? parts[2] : null;
+  const grant = parts.length === 5 ? parts[3] : undefined;
+  if (grant !== undefined && !/^g[a-f0-9]{24}$/.test(grant)) return null;
   const sig = parts[parts.length - 1];
   const exp = parseInt(expStr, 10);
   const version = versionStr === null ? 0 : parseInt(versionStr, 10);
   if (!userId || !Number.isFinite(exp) || exp < Date.now() || !Number.isInteger(version) || version < 0) return null;
-  const payload = versionStr === null ? `${userId}.${expStr}` : `${userId}.${expStr}.${versionStr}`;
+  const payload = parts.slice(0, -1).join(".");
   const expected = await hmacHex(payload);
   if (!safeEqual(sig, expected)) return null;
-  return { userId, version };
+  return grant ? { userId, version, exp, grant } : { userId, version, exp };
 }
 
 /** `remember: false` gives a browser-session cookie (no Max-Age); the token itself expires in 12 h. */

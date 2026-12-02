@@ -54,6 +54,9 @@ export interface SourceCandidateView {
 interface SourceQualityView {
   preset: string;
   label: string;
+  /** "Auto picks up to 720p." (servers before the four presets omit it). */
+  summary?: string;
+  maxResolution?: number | null;
   active: boolean;
 }
 
@@ -249,11 +252,11 @@ export function SourceSelector({ title, query, profileId, client, currentHash, c
       <div className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-t-xl bg-[#141414] text-left shadow-2xl ring-1 ring-white/10 sm:rounded-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 border-b border-white/10 p-4">
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold">Change video source</h2>
+            <h2 className="text-lg font-semibold">Source</h2>
             <p className="truncate text-sm text-netflix-light-gray">{title}{preferred.length ? ` · prefers ${preferred.map(languageName).join(", ")} audio` : ""}</p>
             {limitsActive && (
               <p className="mt-1 text-xs text-netflix-light-gray" data-testid="source-quality-label">
-                Source quality for this profile: <span className="font-semibold text-white">{quality!.label}</span>
+                {quality!.summary ?? `Playback quality: ${quality!.label}.`} Pick any video below to try it.
                 {showAll && <span className="ml-1 text-amber-200">· showing all options</span>}
               </p>
             )}
@@ -268,17 +271,17 @@ export function SourceSelector({ title, query, profileId, client, currentHash, c
           <div className="mx-4 mt-3 flex flex-wrap items-center gap-2 text-xs" data-testid="limits-bar">
             {noneWithin && !showAll ? (
               <div className="w-full rounded bg-amber-900/30 px-3 py-2 text-sm text-amber-100" data-testid="no-match">
-                <p className="font-semibold">No release fits this profile&apos;s Source quality ({quality!.label}).</p>
+                <p className="font-semibold">No video fits this profile&apos;s {resolutionLabel(quality!.maxResolution) ?? quality!.label} limit.</p>
                 <p className="mt-1 text-amber-100/80">
-                  {[hiddenOutside ? `${hiddenOutside} ${hiddenOutside === 1 ? "is" : "are"} higher resolution or larger` : "", hiddenUnknown ? `${hiddenUnknown} couldn't be measured` : ""].filter(Boolean).join(", ")}.
-                  {" "}You can still choose one yourself.
+                  {[hiddenOutside ? `${hiddenOutside} ${hiddenOutside === 1 ? "is" : "are"} higher resolution or larger` : "", hiddenUnknown ? `${hiddenUnknown} couldn't be checked` : ""].filter(Boolean).join(", ")}.
+                  {" "}Show all options to play one anyway, this time only.
                 </p>
               </div>
             ) : (
               <span className="text-netflix-light-gray" data-testid="limits-summary">
                 {showAll
-                  ? `All ${candidates.length} options · ${hidden} outside the limits or not measured`
-                  : `${visible.length} within the limits${hidden ? ` · ${hidden} hidden` : ""}`}
+                  ? `All ${candidates.length} options · ${hidden} outside the limit or unchecked`
+                  : `${visible.length} within the limit${hidden ? ` · ${hidden} hidden` : ""}`}
               </span>
             )}
             {(hidden > 0 || showAll) && (
@@ -290,7 +293,7 @@ export function SourceSelector({ title, query, profileId, client, currentHash, c
                 className={cn("rounded border px-2.5 py-1.5 font-semibold", showAll ? "border-white/30 hover:bg-white/10" : "border-white bg-white text-black hover:bg-white/80", focusRing)}
                 data-testid="show-all-options"
               >
-                {showAll ? "Show only options within limits" : `Show all options${hidden ? ` (${hidden})` : ""}`}
+                {showAll ? "Show only options within the limit" : `Show all options${hidden ? ` (${hidden})` : ""}`}
               </button>
             )}
           </div>

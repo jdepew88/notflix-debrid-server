@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { SESSION_COOKIE, parseSessionToken } from "@/lib/session";
 import { verifySignedMediaUrl } from "@/lib/signed-url";
 import { serverConfig } from "@/lib/install/runtime";
+import { identityFromHeaders } from "@/lib/proxy-identity";
 import type { NextRequest } from "next/server";
 
 const AUTH_ENTRY_PATHS = ["/", "/signup", "/login"];
-const PROTECTED_PAGES = ["/browse", "/watch", "/profiles", "/settings"];
+const PROTECTED_PAGES = ["/browse", "/watch", "/profiles", "/settings", "/link"];
 const SETUP_PAGE = "/setup";
 
 /**
@@ -40,8 +41,12 @@ export async function proxy(request: NextRequest) {
     return new NextResponse("This Notflix server only accepts connections from the computer it runs on.", { status: 403 });
   }
 
+  // A verified authentik identity (trusted proxy peer + valid signed JWT) counts as signed in.
+  const identity = await identityFromHeaders(request.headers);
+
   if (pathname.startsWith("/api/")) {
     if (PUBLIC_API.some((p) => pathname.startsWith(p))) return NextResponse.next();
+    if (identity) return NextResponse.next();
     const token = request.cookies.get(SESSION_COOKIE)?.value;
     const session = token ? await parseSessionToken(token) : null;
     if (session) return NextResponse.next();
@@ -64,8 +69,8 @@ export async function proxy(request: NextRequest) {
   }
 
   const token = request.cookies.get(SESSION_COOKIE)?.value;
-  const session = token ? await parseSessionToken(token) : null;
-  const isAuthed = !!session;
+  const session = identity ? null : token ? await parseSessionToken(token) : null;
+  const isAuthed = !!identity || !!session;
 
   if (pathname === SETUP_PAGE) {
     // Setup is finished: the wizard cannot be restarted. The owner changes things in Settings.
@@ -103,6 +108,7 @@ export const config = {
     "/watch/:path*",
     "/settings/:path*",
     "/settings",
+    "/link",
     "/api/:path*",
   ],
 };

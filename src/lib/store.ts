@@ -20,8 +20,16 @@ import { DEFAULT_NOTIFICATION_PREFERENCES, type NotificationPreferences } from "
 interface AuthUser {
   id: string;
   name: string;
+  /** The authentik user's name when signed in through authentik (the account is the household's). */
+  displayName?: string;
   role?: "owner" | "admin" | "user";
   isAdmin?: boolean;
+  /** How this browser is signed in: Notflix password, authentik, or a linked device. */
+  auth?: "password" | "authentik" | "device";
+  /** authentik identified this person: no account password is asked for profile changes. */
+  identityVerified?: boolean;
+  /** May assign playback quality and delete profiles (administrators). */
+  canManageProfiles?: boolean;
 }
 
 export interface QueueEntry {

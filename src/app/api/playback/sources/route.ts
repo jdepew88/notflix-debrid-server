@@ -24,7 +24,7 @@ import { engineJson, mintTicket } from "@/lib/media-engine/client";
 import { sanitizeCaps } from "@/lib/client-caps";
 import { predictionPreferences } from "@/lib/playback-orchestrator";
 import type { RankingPreferences } from "@/lib/source-ranking";
-import { hasLimits, sourceQualityLimits, type SourceQualityLimits } from "@/lib/source-quality";
+import { autoPickSummary, hasLimits, sourceQualityLimits, type SourceQualityLimits } from "@/lib/source-quality";
 
 /** Restricted profiles may only look up releases for titles they are allowed to play. */
 async function blockedForProfile(maturity: Parameters<typeof isRestricted>[0], tmdbId: number | undefined, type: string | null | undefined) {
@@ -60,7 +60,7 @@ function rankingFor(settings: ReturnType<typeof mergeSettingsForServerOps>, hevc
 }
 
 function limitsSummary(limits: SourceQualityLimits) {
-  return { preset: limits.preset, label: limits.label, maxResolution: limits.maxResolution, maxFileBytes: limits.maxFileBytes, sizeRule: limits.sizeRule, active: hasLimits(limits) };
+  return { preset: limits.preset, label: limits.label, summary: autoPickSummary(limits), maxResolution: limits.maxResolution, maxFileBytes: limits.maxFileBytes, sizeRule: limits.sizeRule, active: hasLimits(limits) };
 }
 
 function view(c: SourceCandidate) {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_NEW_PROFILE_QUALITY,
+  PROFILE_QUALITY_PRESETS,
+  autoPickSummary,
+  isProfileQualityPreset,
+  isSourceQualityPreset,
   evaluateLimits,
   formatBytes,
   parseSizeBytes,
@@ -204,5 +209,72 @@ describe("source types (name hints)", () => {
   it("a .ts file extension is not Telesync", () => {
     expect(parseSourceType("Movie.2023.1080p.WEB-DL.ts")).toBe("web-dl");
     expect(parseStreamTraits("Movie.2023.1080p.BluRay.x264").sourceType).toBe("bdrip");
+  });
+});
+
+describe("the four Playback quality presets", () => {
+  it("are 720p, 1080p, 4K and 4K · No size limit; new profiles default to 720p", () => {
+    expect(PROFILE_QUALITY_PRESETS.map((p) => [p.preset, p.label])).toEqual([
+      ["720p", "720p"],
+      ["1080p", "1080p"],
+      ["4k", "4K"],
+      ["4k-unlimited", "4K · No size limit"],
+    ]);
+    expect(DEFAULT_NEW_PROFILE_QUALITY).toBe("720p");
+    expect(isProfileQualityPreset("4k-unlimited")).toBe(true);
+    // Legacy values keep working but cannot be chosen again.
+    expect(isProfileQualityPreset("4k-20gb")).toBe(false);
+    expect(isSourceQualityPreset("4k-20gb")).toBe(true);
+  });
+
+  it.each([
+    ["720p", 720, 1_899_999_999, "within"],
+    ["720p", 720, 1_900_000_000, "outside"],
+    ["1080p", 1080, 4_899_999_999, "within"],
+    ["1080p", 1080, 4_900_000_000, "outside"],
+    ["4k", 2160, 6_999_999_999, "within"],
+    ["4k", 2160, 7_000_000_000, "outside"],
+    ["4k-unlimited", 2160, 98 * GB, "within"],
+    ["4k-unlimited", 2160, 400 * GB, "within"],
+  ] as const)("%s: a %dp file of %d bytes is %s (strict under, decimal bytes)", (preset, res, bytes, expected) => {
+    expect(verdict(preset, facts(res, bytes)).status).toBe(expected);
+  });
+
+  it("explains a boundary miss without rounding into the limit", () => {
+    expect(verdict("720p", facts(720, 1_900_000_000)).reasons).toEqual(["1.9 GB is not under 1.9 GB"]);
+    expect(verdict("720p", facts(720, 1_903_000_000)).reasons).toEqual(["1.903 GB is not under 1.9 GB"]);
+    expect(verdict("1080p", facts(1080, 4_950_000_000)).reasons).toEqual(["4.95 GB is not under 4.9 GB"]);
+    expect(verdict("4k", facts(2160, 7_000_000_001)).reasons).toEqual(["7.000000001 GB is not under 7 GB"]);
+  });
+
+  it("treat resolution as a ceiling: lower resolutions are always allowed", () => {
+    expect(verdict("4k", facts(1080, 3 * GB)).status).toBe("within");
+    expect(verdict("4k-unlimited", facts(720, 30 * GB)).status).toBe("within");
+    expect(verdict("1080p", facts(720, 1 * GB)).status).toBe("within");
+    expect(verdict("720p", facts(480, 1 * GB)).status).toBe("within");
+    expect(verdict("720p", facts(1080, 1 * GB)).reasons).toEqual(["1080p is above 720p"]);
+    expect(verdict("1080p", facts(2160, 1 * GB)).reasons).toEqual(["4K is above 1080p"]);
+  });
+
+  it("unknown facts: the unlimited tier needs no size, but still needs a resolution", () => {
+    expect(verdict("4k-unlimited", facts(2160, null)).status).toBe("within");
+    expect(verdict("4k-unlimited", facts(null, 98 * GB))).toMatchObject({ status: "unknown", missing: ["resolution"] });
+    expect(verdict("720p", facts(720, null))).toMatchObject({ status: "unknown", missing: ["size"] });
+  });
+
+  it("season packs: the episode file counts, not the pack (listed in binary units)", () => {
+    const named = sourceFacts({ title: "Show.S01.1080p.WEB-DL\nShow.S01E03.1080p.WEB-DL.mkv\n💾 4.5 GB", traits: { resolution: 1080 }, season: 1, episode: 3 });
+    // 4.5 GiB = 4.83 GB: under 4.9 GB.
+    expect(named.fileBytes).toBe(Math.round(4.5 * GIB));
+    expect(evaluateLimits(named, sourceQualityLimits("1080p")).status).toBe("within");
+    const packOnly = sourceFacts({ title: "Show.Season.1.1080p.WEB-DL\n💾 40 GB", traits: { resolution: 1080 }, season: 1, episode: 3 });
+    expect(packOnly).toMatchObject({ pack: true, fileBytes: null, packBytes: Math.round(40 * GIB) });
+    expect(evaluateLimits(packOnly, sourceQualityLimits("1080p")).status).toBe("unknown");
+  });
+
+  it("summarize the limit for viewers in one short line", () => {
+    expect(autoPickSummary(sourceQualityLimits("720p"))).toBe("Auto picks up to 720p.");
+    expect(autoPickSummary(sourceQualityLimits("4k-unlimited"))).toBe("Auto picks up to 4K.");
+    expect(autoPickSummary(sourceQualityLimits("current"))).toBe("Auto picks the best video available.");
   });
 });

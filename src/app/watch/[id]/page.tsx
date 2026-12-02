@@ -173,7 +173,8 @@ export default function WatchPage() {
         setResult(data);
         setSubtitleIndex(data.defaultSubtitleIndex ?? null);
         setPhase({ kind: "playing" });
-        if (data.sourceHash) rememberTitlePreference(id, { sourceHash: data.sourceHash });
+        // "Play anyway" (a release outside the profile's limit) applies to this selection only: not remembered.
+        if (data.sourceHash && data.sourceQuality?.status !== "outside") rememberTitlePreference(id, { sourceHash: data.sourceHash });
         return true;
       } catch {
         if (requestId !== startRequestRef.current) return false;
@@ -418,7 +419,7 @@ export default function WatchPage() {
         <p className="mb-2 text-xl font-semibold">{phase.message}</p>
         {phase.code === "outside-profile-limits" && (
           <p className="mb-2 max-w-md text-sm text-netflix-light-gray" data-testid="limits-error-help">
-            {phase.details[0] ?? "Every release is outside this profile’s limits."} You can change the limit in Settings → Profile preferences → Playback.
+            {phase.details[0] ?? "Every video is outside this profile’s limit."}
           </p>
         )}
         {phase.code === "engine-offline" && (
@@ -429,7 +430,7 @@ export default function WatchPage() {
         <div className="mt-4 flex flex-wrap justify-center gap-3">
           {phase.code === "outside-profile-limits" && canPickSource ? (
             <button type="button" autoFocus onClick={() => setSourceOpen(true)} className="rounded bg-white px-6 py-2 font-semibold text-black hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black" data-testid="choose-source">
-              Choose a source
+              Open Source
             </button>
           ) : (
             <>

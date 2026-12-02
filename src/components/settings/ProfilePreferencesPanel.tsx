@@ -3,7 +3,7 @@
 import { useAppStore, useActivePreferences } from "@/lib/store";
 import { LANGUAGE_OPTIONS, type ProfilePreferences, type SubtitleStyle } from "@/lib/profile-preferences";
 import { ProfileAvatar } from "@/components/profile/ProfileAvatar";
-import { SOURCE_QUALITY_HELP, SOURCE_QUALITY_PRESETS, type SourceQualityPreset } from "@/lib/source-quality";
+import { SOURCE_QUALITY_HELP, isSourceQualityPreset, sourceQualityLimits } from "@/lib/source-quality";
 
 function Select<T extends string>({ label, value, options, onChange, testId }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; testId?: string }) {
   return (
@@ -36,6 +36,9 @@ export function ProfilePreferencesPanel() {
   const update = useAppStore((s) => s.updatePreferences);
   const activeProfileId = useAppStore((s) => s.activeProfileId);
   const profile = useAppStore((s) => s.profiles.find((p) => p.id === s.activeProfileId));
+  const isAdmin = useAppStore((s) => Boolean(s.user?.canManageProfiles ?? s.user?.isAdmin));
+  // The server's record (sent with the profile) wins over a possibly stale local copy.
+  const quality = isSourceQualityPreset(profile?.sourceQuality) ? profile.sourceQuality : prefs.sourceQuality;
   const set = (patch: Partial<ProfilePreferences>) => update(patch);
   const setStyle = (patch: Partial<SubtitleStyle>) => update({ subtitleStyle: { ...prefs.subtitleStyle, ...patch } });
 
@@ -84,20 +87,15 @@ export function ProfilePreferencesPanel() {
       </div>
 
       <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-netflix-gray">Playback</h3>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Select
-          label="Source quality"
-          value={prefs.sourceQuality}
-          options={SOURCE_QUALITY_PRESETS.map((p) => [p.preset, p.label] as [SourceQualityPreset, string])}
-          onChange={(v) => set({ sourceQuality: v })}
-          testId="pref-source-quality"
-        />
-        <p className="self-end text-xs text-netflix-gray sm:pb-2" data-testid="pref-source-quality-help">{SOURCE_QUALITY_HELP[prefs.sourceQuality]}</p>
+      {/* Read-only: chosen when the profile was created; only an administrator changes it (Manage Profiles). */}
+      <div className="rounded bg-white/[0.04] p-3 text-sm ring-1 ring-white/10" data-testid="pref-source-quality">
+        <span className="text-netflix-light-gray">Playback quality:</span>{" "}
+        <span className="font-medium" data-testid="pref-source-quality-value">{sourceQualityLimits(quality).label}</span>
+        <p className="mt-1 text-xs text-netflix-gray" data-testid="pref-source-quality-help">
+          {SOURCE_QUALITY_HELP[quality]} Lower resolutions are always allowed. Open Source while watching to try another video.
+          {isAdmin ? " Change it in Manage Profiles." : " Only an administrator can change it."}
+        </p>
       </div>
-      <p className="mt-2 text-xs text-netflix-gray">
-        The highest resolution and largest file Notflix picks for this profile. Lower resolutions are always allowed.
-        Size is per video file (per episode in a season pack). Change Video Source can still show every option.
-      </p>
 
       <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-netflix-gray">Autoplay</h3>
       <div className="space-y-2">

@@ -24,6 +24,26 @@ export const SETUP_STEPS = /** @type {const} */ (["server", "owner", "metadata",
  * @property {{ tmdbValidatedAt: string | null }} metadata
  * @property {{ provider: "real-debrid", validatedAt: string | null, account: string | null, sources: { torrentio: boolean, peerflix: boolean, custom: boolean } }} debrid
  * @property {{ checkedAt: string | null }} hardware
+ * @property {AuthentikConfig} authentik
+ */
+
+/**
+ * Sign-in through an authentik forward-auth reverse proxy (see src/lib/proxy-identity.ts and
+ * docs/AUTHENTIK.md). Off by default. Identity is accepted only from `trustedProxies` addresses and only
+ * with a valid X-authentik-jwt: signed with the provider's certificate (public keys from `jwksUrl`) or
+ * with its client secret (stored in secrets as authentikJwtSecret). The plain X-authentik-* headers are
+ * never trusted on their own.
+ * @typedef {object} AuthentikConfig
+ * @property {boolean} enabled
+ * @property {string} publicUrl        address viewers use through the proxy (device sign-in links point here)
+ * @property {string[]} trustedProxies  peer addresses or CIDRs the proxy connects from (default: loopback)
+ * @property {string} issuer          optional exact `iss` the JWT must carry ("" = not checked)
+ * @property {string} audience        optional `aud` (the provider's client ID) the JWT must carry ("" = not checked)
+ * @property {string} jwksUrl         the provider's JWKS address, e.g. http://127.0.0.1:9000/application/o/<slug>/jwks/
+ * @property {string} accountId       Notflix account approved viewers use ("" = the owner's account)
+ * @property {string[]} adminGroups    authentik groups whose members are Notflix administrators
+ * @property {string[]} adminUsers     authentik usernames or emails that are Notflix administrators
+ * @property {string[]} viewerGroups   if not empty, only members of these groups may use Notflix
  */
 
 /** @param {string} dataDir @returns {ServerConfig} */
@@ -49,6 +69,30 @@ export function defaultServerConfig(dataDir) {
     metadata: { tmdbValidatedAt: null },
     debrid: { provider: "real-debrid", validatedAt: null, account: null, sources: { torrentio: true, peerflix: false, custom: false } },
     hardware: { checkedAt: null },
+    authentik: { enabled: false, publicUrl: "", trustedProxies: ["127.0.0.1/32", "::1/128"], issuer: "", audience: "", jwksUrl: "", accountId: "", adminGroups: [], adminUsers: [], viewerGroups: [] },
+  };
+}
+
+const CIDR_RE = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]+)(\/\d{1,3})?$/i;
+
+/** @param {any} raw @param {AuthentikConfig} d @returns {AuthentikConfig} */
+function normalizeAuthentik(raw, d) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const names = (/** @type {unknown} */ v) =>
+    Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === "string" && x.trim() && x.length <= 200 && !/[\r\n]/.test(x)).map((x) => x.trim()))].slice(0, 50) : [];
+  const proxies = Array.isArray(r.trustedProxies) ? r.trustedProxies.filter((/** @type {unknown} */ x) => typeof x === "string" && CIDR_RE.test(x.trim())).map((/** @type {string} */ x) => x.trim()) : d.trustedProxies;
+  const text = (/** @type {unknown} */ v) => (typeof v === "string" && v.length <= 500 && !/[\r\n]/.test(v) ? v.trim() : "");
+  return {
+    enabled: typeof r.enabled === "boolean" ? r.enabled : false,
+    publicUrl: validPublicUrl(r.publicUrl) ? String(r.publicUrl).trim().replace(/\/+$/, "") : "",
+    trustedProxies: proxies.length ? proxies : d.trustedProxies,
+    issuer: text(r.issuer),
+    audience: text(r.audience),
+    jwksUrl: validPublicUrl(r.jwksUrl) ? String(r.jwksUrl).trim() : "",
+    accountId: typeof r.accountId === "string" && /^[A-Za-z0-9-]{1,64}$/.test(r.accountId) ? r.accountId : "",
+    adminGroups: names(r.adminGroups),
+    adminUsers: names(r.adminUsers),
+    viewerGroups: names(r.viewerGroups),
   };
 }
 
@@ -116,6 +160,7 @@ export function normalizeServerConfig(raw, dataDir) {
       },
     },
     hardware: { checkedAt: iso(r.hardware?.checkedAt) },
+    authentik: normalizeAuthentik(r.authentik, d.authentik),
   };
 }
 

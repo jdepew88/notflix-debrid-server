@@ -34,7 +34,8 @@ describe("session cookies", () => {
 
   it("tokens verify and reject tampering", async () => {
     const token = await createSessionToken("user-1", { version: 3 });
-    expect(await parseSessionToken(token)).toEqual({ userId: "user-1", version: 3 });
+    expect(await parseSessionToken(token)).toMatchObject({ userId: "user-1", version: 3 });
+    expect((await parseSessionToken(token))?.grant).toBeUndefined();
     expect(await parseSessionToken(token.replace("user-1", "user-2"))).toBeNull();
     expect(await parseSessionToken(token.replace(".3.", ".4."))).toBeNull();
   });

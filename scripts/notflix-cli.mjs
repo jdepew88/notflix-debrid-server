@@ -20,6 +20,13 @@
 //   node scripts/notflix-cli.mjs credentials clear           forget TMDB/Real-Debrid/addon credentials
 //   node scripts/notflix-cli.mjs remember-data-dir <folder>  later starts reopen this data folder
 //   node scripts/notflix-cli.mjs canonical-paths <path>...   full long paths (JSON; for the launcher)
+//   node scripts/notflix-cli.mjs authentik status            authentik sign-in settings (never the secret)
+//   node scripts/notflix-cli.mjs authentik enable --public-url <https://…> [--admin-group <g>]... [--admin-user <u>]...
+//                                [--viewer-group <g>]... [--account <username>] [--jwks-url <url>] [--issuer <iss>] [--audience <id>]
+//   node scripts/notflix-cli.mjs authentik secret            store the provider's client secret, read from stdin
+//   node scripts/notflix-cli.mjs authentik disable
+//   node scripts/notflix-cli.mjs profiles list [<username>]  profiles and their playback quality
+//   node scripts/notflix-cli.mjs profiles set-quality <username> <profile> 720p|1080p|4k|4k-unlimited
 //
 // The data directory is NOTFLIX_DATA_DIR, else the folder this installation used last (remembered in
 // .notflix-data-dir by the launcher and move-data), else the OS default (%ProgramData%\NotflixDebrid
@@ -240,6 +247,119 @@ function canonical(p) {
   }
 }
 
+// --- authentik sign-in (src/lib/proxy-identity.ts) ------------------------------------------------
+function allFlags(name) {
+  const out = [];
+  for (let i = args.indexOf(name); i >= 0; i = args.indexOf(name)) out.push(args.splice(i, 2)[1]);
+  return out.filter((v) => typeof v === "string" && v.trim());
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
+
+async function authentik([sub]) {
+  switch (sub) {
+    case "status": {
+      const a = readServerConfig(dataDir).authentik;
+      const secret = readSecrets(dataDir).authentikJwtSecret ?? "";
+      const out = { ...a, secretStored: secret.length >= 16, signatureCheck: a.jwksUrl ? "JWKS (certificate)" : secret.length >= 16 ? "client secret" : "none: nobody is signed in" };
+      if (json) console.log(JSON.stringify(out));
+      else for (const [k, v] of Object.entries(out)) console.log(`${k.padEnd(16)} ${Array.isArray(v) ? v.join(", ") || "-" : v === "" ? "-" : v}`);
+      break;
+    }
+    case "enable": {
+      const publicUrl = flag("--public-url");
+      if (!publicUrl || !/^https?:\/\//.test(publicUrl)) fail("usage: authentik enable --public-url https://notflix.example.com [...]");
+      const adminGroups = allFlags("--admin-group");
+      const adminUsers = allFlags("--admin-user");
+      const viewerGroups = allFlags("--viewer-group");
+      const proxies = allFlags("--trusted-proxy");
+      const accountName = flag("--account");
+      const issuer = flag("--issuer");
+      const audience = flag("--audience");
+      const jwksUrl = flag("--jwks-url");
+      let accountId;
+      if (accountName) {
+        const user = readJson(usersFile, { users: [] }).users.find((u) => u.name.toLowerCase() === accountName.toLowerCase());
+        if (!user) fail(`no account named "${accountName}"`);
+        accountId = user.id;
+      }
+      const cfg = updateServerConfig(dataDir, (c) => {
+        c.authentik.enabled = true;
+        c.authentik.publicUrl = publicUrl;
+        if (adminGroups.length) c.authentik.adminGroups = adminGroups;
+        if (adminUsers.length) c.authentik.adminUsers = adminUsers;
+        if (viewerGroups.length) c.authentik.viewerGroups = viewerGroups;
+        if (proxies.length) c.authentik.trustedProxies = proxies;
+        if (accountId) c.authentik.accountId = accountId;
+        if (issuer !== undefined) c.authentik.issuer = issuer;
+        if (audience !== undefined) c.authentik.audience = audience;
+        if (jwksUrl !== undefined) c.authentik.jwksUrl = jwksUrl;
+      });
+      const secret = readSecrets(dataDir).authentikJwtSecret ?? "";
+      console.log(`authentik sign-in enabled for ${cfg.authentik.publicUrl}.`);
+      if (!cfg.authentik.adminGroups.length && !cfg.authentik.adminUsers.length) console.log("No authentik administrators are set: everyone signed in through authentik is a viewer.");
+      if (!cfg.authentik.jwksUrl && secret.length < 16) console.log("Next: give --jwks-url (provider with a signing certificate), or store the provider's client secret with `authentik secret` (stdin). Until then nobody is signed in through authentik.");
+      break;
+    }
+    case "secret": {
+      const secret = await readStdin();
+      if (secret.length < 16 || /\s/.test(secret)) fail("paste the authentik provider's client secret (no spaces) on stdin");
+      updateSecrets(dataDir, { authentikJwtSecret: secret });
+      console.log("Stored (encrypted). The value is never shown again.");
+      break;
+    }
+    case "disable": {
+      updateServerConfig(dataDir, (c) => {
+        c.authentik.enabled = false;
+      });
+      console.log("authentik sign-in disabled. Notflix accepts only its own sign-in.");
+      break;
+    }
+    default:
+      fail("usage: authentik status|enable|secret|disable");
+  }
+}
+
+// --- Profiles: playback quality (same rules as src/lib/users.ts setProfileSourceQuality) ---------
+const PRESETS = ["720p", "1080p", "4k", "4k-unlimited"];
+
+function profiles([sub, accountName, profileName, preset]) {
+  const accounts = readJson(usersFile, { users: [] }).users.filter((u) => !accountName || u.name.toLowerCase() === accountName.toLowerCase());
+  if (accountName && !accounts.length) throw new Refusal(`no account named "${accountName}"`);
+  switch (sub) {
+    case "list": {
+      for (const user of accounts) {
+        const state = readJson(path.join(p.dbDir, "users", `${user.id}.json`), { profiles: [] });
+        console.log(`${user.name}:`);
+        for (const prof of state.profiles ?? []) {
+          const q = state.preferencesByProfile?.[prof.id]?.sourceQuality ?? "(none: no limits)";
+          console.log(`  ${prof.name.padEnd(24)} ${q}${prof.isKids ? "  kids" : ""}${prof.pinHash ? "  PIN" : ""}`);
+        }
+      }
+      break;
+    }
+    case "set-quality": {
+      if (!accountName || !profileName || !PRESETS.includes(preset)) throw new Refusal(`usage: profiles set-quality <username> <profile> ${PRESETS.join("|")}`);
+      const user = accounts[0];
+      const file = path.join(p.dbDir, "users", `${user.id}.json`);
+      const state = readJson(file, null);
+      const prof = state?.profiles?.find((x) => x.name.toLowerCase() === profileName.toLowerCase());
+      if (!prof) throw new Refusal(`${user.name} has no profile named "${profileName}"`);
+      state.preferencesByProfile = state.preferencesByProfile ?? {};
+      state.preferencesByProfile[prof.id] = { ...(state.preferencesByProfile[prof.id] ?? {}), sourceQuality: preset };
+      writeJsonAtomic(file, state);
+      console.log(`${prof.name}: playback quality ${preset}.`);
+      break;
+    }
+    default:
+      throw new Refusal("usage: profiles list|set-quality");
+  }
+}
+
 // --- Commands ------------------------------------------------------------------------------------
 switch (command) {
   case "paths": {
@@ -378,7 +498,18 @@ switch (command) {
   case "canonical-paths":
     console.log(JSON.stringify(rest.map(canonical)));
     break;
+  case "authentik":
+    await authentik(rest);
+    break;
+  case "profiles":
+    try {
+      profiles(rest);
+    } catch (err) {
+      if (err instanceof Refusal) fail(err.message);
+      throw err;
+    }
+    break;
   default:
-    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 23).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 30).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
     process.exit(command ? 1 : 0);
 }

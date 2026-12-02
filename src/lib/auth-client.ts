@@ -27,3 +27,19 @@ export async function completeClientAuth(
 
   window.location.assign(redirectTo.startsWith("/") ? redirectTo : "/profiles");
 }
+
+/**
+ * Signs this browser out. Signed in through authentik, the browser then also leaves authentik's
+ * session for Notflix (otherwise the proxy would sign it straight back in).
+ */
+export async function signOut(): Promise<void> {
+  let next = "/";
+  try {
+    const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    const data = (await res.json().catch(() => ({}))) as { signOutUrl?: unknown };
+    if (typeof data.signOutUrl === "string" && data.signOutUrl.startsWith("/") && !data.signOutUrl.startsWith("//")) next = data.signOutUrl;
+  } catch {
+    /* still clear local state */
+  }
+  window.location.href = next;
+}

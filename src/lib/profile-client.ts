@@ -45,8 +45,11 @@ async function call(body: Record<string, unknown>): Promise<ProfileApiResult> {
 export const selectProfile = (profileId: string, pin?: string) => call({ action: "select", profileId, pin });
 /** Forgets the profile for this browser (Switch profiles). */
 export const leaveProfile = () => call({ action: "leave" });
-export const createProfile = (input: { name: string; avatar: string; isKids: boolean; maturity?: MaturityLevel; password?: string }) =>
+/** `sourceQuality`: one of the four playback-quality presets (the server defaults to 720p). */
+export const createProfile = (input: { name: string; avatar: string; isKids: boolean; maturity?: MaturityLevel; password?: string; sourceQuality?: string; pin?: string }) =>
   call({ action: "create", ...input });
+/** Administrators only (enforced by the server). */
+export const setProfileSourceQuality = (profileId: string, sourceQuality: string) => call({ action: "setSourceQuality", profileId, sourceQuality });
 export const updateProfile = (profileId: string, input: { name?: string; avatar?: string; pin?: string; password?: string }) =>
   call({ action: "update", profileId, ...input });
 export const setProfileRestrictions = (profileId: string, isKids: boolean, maturity: MaturityLevel, password: string) =>

@@ -21,6 +21,8 @@ import { KeyUnavailableError, defaultProtection, protectionLabel, rememberKey, u
  * @property {string} customSourceUrl  optional Stremio-compatible addon URL (may embed a token)
  * @property {string} vapidPublicKey   Web Push (VAPID) public key, base64url; generated on first use
  * @property {string} vapidPrivateKey  Web Push (VAPID) private key, base64url; never leaves the server
+ * @property {string} authentikJwtSecret  the authentik proxy provider's client secret: verifies the HS256
+ *   X-authentik-jwt identity header that authentik's forward auth adds (see src/lib/proxy-identity.ts)
  */
 
 /**
@@ -32,7 +34,7 @@ import { KeyUnavailableError, defaultProtection, protectionLabel, rememberKey, u
  */
 
 const FORMAT = "notflix-secrets/2";
-const SECRET_KEYS = /** @type {const} */ (["sessionSecret", "tmdbApiKey", "realDebridToken", "customSourceUrl", "vapidPublicKey", "vapidPrivateKey"]);
+const SECRET_KEYS = /** @type {const} */ (["sessionSecret", "tmdbApiKey", "realDebridToken", "customSourceUrl", "vapidPublicKey", "vapidPrivateKey", "authentikJwtSecret"]);
 
 /** @returns {string} */
 export function randomSecret(bytes = 36) {

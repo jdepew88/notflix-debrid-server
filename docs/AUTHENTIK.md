@@ -1,0 +1,104 @@
+# Signing in through authentik
+
+Notflix can trust the identity that an [authentik](https://goauthentik.io) forward-auth proxy (for example
+Traefik with authentik's embedded outpost) has already verified. An approved viewer signs in to authentik
+once and lands on the Notflix profile picker, without a Notflix password. TVs and phones sign in with a
+short code that the person approves in a browser (device sign-in).
+
+It is off by default. Notflix's own sign-in keeps working, for example for apps that reach the server
+directly on the local network.
+
+## How identity is checked
+
+authentik's forward auth adds `X-authentik-*` headers to each request it lets through. One of them,
+`X-authentik-jwt`, is a JWT that authentik signs for the proxy provider. Notflix accepts an identity only
+when **all** of these hold (see `src/lib/proxy-identity.ts`):
+
+1. `authentik.enabled` is true, and Notflix has a way to check signatures:
+   - **recommended:** the provider has a signing certificate, and `authentik.jwksUrl` points at the
+     provider's JWKS address. Nothing secret is copied anywhere. Signatures are RS256 or ES256.
+   - or the provider's client secret is stored in Notflix's encrypted secrets (`authentik secret`).
+     Signatures are HS256.
+2. The TCP connection comes from one of `authentik.trustedProxies`. The default is loopback, which is
+   how Docker Desktop's `host.docker.internal` reaches a server on the host. `server.mjs` records the
+   address from the socket, and clients cannot set it.
+3. The JWT signature is valid, it is not expired, and it matches the optional `issuer` and `audience`.
+   `alg: none`, unknown keys and other algorithms are refused.
+4. If `viewerGroups` is set, the user is in one of those groups.
+
+Only claims inside the signed JWT are used. The unsigned `X-authentik-username` and `X-authentik-groups`
+headers are ignored, so another machine on the LAN, or another container on the same host, cannot
+become someone by sending headers. A missing or invalid identity never grants access: the request is
+handled as if no proxy were involved, and needs a Notflix session.
+
+**Who is let in** is decided in authentik, through the application's policy and group bindings. Users
+who are not bound to the application are refused by the proxy before Notflix sees the request.
+`viewerGroups` is an optional second check in Notflix.
+
+**Accounts and roles.** Approved viewers use one Notflix account, the household's: the owner's account,
+or `authentik.accountId`. They choose a profile inside it. Each person's Notflix role comes from
+authentik:
+
+- People in `adminGroups`, or listed in `adminUsers` (username or email), are Notflix administrators.
+- Everyone else is a viewer. A viewer can browse, play, use Source and create profiles. A viewer cannot
+  change a saved playback-quality preset, delete profiles, change PINs or maturity settings, or change
+  server settings.
+
+All of these checks run on the server, for every route.
+
+**Signing out** in Notflix also sends the browser to authentik's outpost sign-out
+(`/outpost.goauthentik.io/sign_out`).
+
+## Setting it up
+
+1. In authentik, open the Notflix **proxy provider** (forward auth, single application).
+   - Recommended: set **Signing Key** to a certificate, such as authentik's self-signed one. Its public
+     key is then published at `http://<authentik>/application/o/<application slug>/jwks/`.
+   - Make sure the people who should use Notflix are bound to the application.
+   - Pick the group whose members should be Notflix administrators.
+2. On the Notflix server:
+
+   ```powershell
+   node scripts\notflix-cli.mjs authentik enable `
+     --public-url https://notflix.example.com `
+     --jwks-url http://127.0.0.1:9000/application/o/notflix/jwks/ `
+     --admin-group "Notflix admins"
+   node scripts\notflix-cli.mjs authentik status
+   ```
+
+   Without a signing certificate, store the provider's client secret instead. Paste it on stdin; it is
+   never shown again:
+
+   ```powershell
+   Get-Clipboard | node scripts\notflix-cli.mjs authentik secret
+   ```
+
+   The settings are read for each request, so no restart is needed.
+   `node scripts\notflix-cli.mjs authentik disable` turns it off again.
+3. If your proxy does not connect from loopback, add its address with `--trusted-proxy <cidr>`. Only
+   list addresses that nothing except the proxy can connect from.
+
+`--public-url` is the address people use through the proxy. Device sign-in links point there
+(`<public-url>/link`).
+
+## Device sign-in (TV and phone apps)
+
+Apps on the local network talk to the server directly, not through the proxy. They sign in like this
+(OAuth device authorization, RFC 8628; see `src/lib/device-auth.ts`):
+
+1. The app calls `POST /api/auth/device/start`. It receives a secret `deviceCode` that it keeps, and a
+   short `userCode` that it shows, as `ABCD-EFGH` and as a QR code for `<public-url>/link?code=…`.
+2. The person opens that address in a browser. authentik signs them in, and they approve the device by
+   name on the `/link` page.
+3. The app polls `POST /api/auth/device/token` with its `deviceCode`. Once the device is approved, the
+   app receives the same session cookie a browser gets. It is bound to a grant that carries the
+   approver's role, never more.
+
+The code is one-time and expires after 10 minutes. Code lookups and starts are rate limited. A linked
+device stays signed in for 30 days after it was last used.
+
+Administrators see linked devices under **Settings → Linked devices** and can remove them. A removed
+device is signed out at once. An app that signs out gives up its grant.
+
+`GET /api/health` lists `"device"` in `auth` when device sign-in is available, so apps know to offer it.
+Older servers list only `"password"`.

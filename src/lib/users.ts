@@ -13,6 +13,15 @@ import {
 } from "./profile-preferences";
 import { isMaturityLevel, type MaturityLevel } from "./maturity";
 import { DEFAULT_AVATAR, DEFAULT_KIDS_AVATAR, isBuiltinAvatar } from "./avatars";
+import {
+  DEFAULT_NEW_PROFILE_QUALITY,
+  DEFAULT_SOURCE_QUALITY,
+  isProfileQualityPreset,
+  isSourceQualityPreset,
+  sourceQualityLimits,
+  type ProfileQualityPreset,
+  type SourceQualityPreset,
+} from "./source-quality";
 
 /**
  * - owner: one account, created by first-run setup (or an explicit offline claim).
@@ -168,14 +177,32 @@ export function writeUserState(userId: string, state: UserState): void {
   }
 }
 
-/** State as a browser may see it: PIN hashes replaced by `hasPin`. */
+/** State as a browser may see it: PIN hashes replaced by `hasPin`, plus each profile's playback quality. */
 export function publicUserState(state: UserState): UserState {
-  return { ...state, profiles: state.profiles.map(publicProfile) };
+  return { ...state, profiles: state.profiles.map((p) => publicProfile(p, state)) };
 }
 
-export function publicProfile(profile: UserProfile): UserProfile {
+/** With `state`, the profile also carries its saved playback-quality preset (read-only for viewers). */
+export function publicProfile(profile: UserProfile, state?: UserState): UserProfile {
   const { pinHash, ...rest } = profile;
-  return { ...rest, hasPin: Boolean(pinHash) };
+  // Derived for clients from the stored preferences; never trusted from a stored profile object.
+  delete rest.sourceQuality;
+  delete rest.sourceQualityLabel;
+  const quality = state ? sourceQualityLimits(profileSourceQuality(state, profile.id)) : null;
+  return {
+    ...rest,
+    hasPin: Boolean(pinHash),
+    ...(quality ? { sourceQuality: quality.preset, sourceQualityLabel: quality.label } : {}),
+  };
+}
+
+/**
+ * The profile's saved playback-quality preset. Profiles that never saved one (everything created
+ * before this setting existed) keep today's behavior: no extra limits.
+ */
+export function profileSourceQuality(state: UserState, profileId: string): SourceQualityPreset {
+  const raw = state.preferencesByProfile?.[profileId]?.sourceQuality;
+  return isSourceQualityPreset(raw) ? raw : DEFAULT_SOURCE_QUALITY;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -377,6 +404,10 @@ export function hasOwner(): boolean {
   return readUsersFile().users.some((u) => roleOf(u) === "owner");
 }
 
+export function ownerAccount(): UserAccount | null {
+  return readUsersFile().users.find((u) => roleOf(u) === "owner") ?? null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Preferences
 
@@ -387,12 +418,38 @@ export function getProfilePreferences(userId: string, profileId: string | null |
   return normalizeProfilePreferences(state.preferencesByProfile?.[profileId]);
 }
 
+/**
+ * Saves a profile's own preferences. The playback-quality preset is never changed here, whatever the
+ * patch says: it is set once at creation and afterwards only by an administrator
+ * (`setProfileSourceQuality`). Clients that send their whole preferences object (with a stale preset)
+ * therefore cannot overwrite it, and still save everything else.
+ */
 export function updateProfilePreferences(userId: string, profileId: string, patch: unknown): ProfilePreferences {
   const state = readUserState(userId);
   if (!state.profiles.some((p) => p.id === profileId)) throw new Error("Unknown profile");
-  const current = normalizeProfilePreferences(state.preferencesByProfile?.[profileId]);
+  const stored = state.preferencesByProfile?.[profileId];
+  const current = normalizeProfilePreferences(stored);
   const next = normalizeProfilePreferences(patch, current);
-  state.preferencesByProfile = { ...(state.preferencesByProfile ?? {}), [profileId]: next };
+  next.sourceQuality = current.sourceQuality;
+  const saved: ProfilePreferences = { ...next };
+  // A profile with no saved preset keeps having none (today's behavior), rather than gaining "current".
+  if (!isSourceQualityPreset(stored?.sourceQuality)) delete (saved as Partial<ProfilePreferences>).sourceQuality;
+  state.preferencesByProfile = { ...(state.preferencesByProfile ?? {}), [profileId]: saved };
+  writeUserState(userId, state);
+  return next;
+}
+
+/**
+ * Administrator action: assigns one of the four presets. Legacy values cannot be assigned again; a
+ * profile keeps its legacy value only until an administrator deliberately replaces it.
+ */
+export function setProfileSourceQuality(userId: string, profileId: string, preset: unknown): ProfilePreferences {
+  if (!isProfileQualityPreset(preset)) throw new Error("Choose 720p, 1080p, 4K or 4K · No size limit.");
+  const state = readUserState(userId);
+  if (!state.profiles.some((p) => p.id === profileId)) throw new Error("Unknown profile");
+  const stored = state.preferencesByProfile?.[profileId];
+  const next = { ...normalizeProfilePreferences(stored), sourceQuality: preset };
+  state.preferencesByProfile = { ...(state.preferencesByProfile ?? {}), [profileId]: { ...(stored ?? {}), ...next } };
   writeUserState(userId, state);
   return next;
 }
@@ -415,6 +472,8 @@ export interface ProfileInput {
   avatar?: unknown;
   isKids?: unknown;
   maturity?: unknown;
+  /** Initial playback quality (creation only); one of the four presets, default 720p. */
+  sourceQuality?: unknown;
 }
 
 function cleanProfileName(name: unknown, state: UserState, exceptId?: string): string {
@@ -446,6 +505,10 @@ function cleanAvatar(avatar: unknown, current?: string): string {
 export function addProfile(userId: string, input: ProfileInput): UserProfile {
   const state = readUserState(userId);
   if (state.profiles.length >= MAX_PROFILES) throw new Error(`An account can have up to ${MAX_PROFILES} profiles`);
+  if (input.sourceQuality !== undefined && input.sourceQuality !== null && !isProfileQualityPreset(input.sourceQuality)) {
+    throw new Error("Choose 720p, 1080p, 4K or 4K · No size limit.");
+  }
+  const quality: ProfileQualityPreset = isProfileQualityPreset(input.sourceQuality) ? input.sourceQuality : DEFAULT_NEW_PROFILE_QUALITY;
   const isKids = input.isKids === true;
   const profile: UserProfile = {
     id: randomUUID(),
@@ -456,6 +519,8 @@ export function addProfile(userId: string, input: ProfileInput): UserProfile {
     ...(!isKids && isMaturityLevel(input.maturity) && input.maturity !== "all" ? { maturity: input.maturity } : {}),
   };
   state.profiles.push(profile);
+  // New profiles always save a preset (720p unless the creator chose another one).
+  state.preferencesByProfile = { ...(state.preferencesByProfile ?? {}), [profile.id]: { ...normalizeProfilePreferences(undefined), sourceQuality: quality } };
   writeUserState(userId, state);
   return profile;
 }

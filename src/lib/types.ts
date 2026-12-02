@@ -66,6 +66,9 @@ export interface UserProfile {
   pinHash?: string;
   /** Set on profiles sent to the browser instead of `pinHash`. */
   hasPin?: boolean;
+  /** Sent to clients: the saved playback-quality preset (lib/source-quality.ts) and its label. Stored in preferences. */
+  sourceQuality?: string;
+  sourceQualityLabel?: string;
   createdAt?: string;
 }
 

@@ -19,6 +19,8 @@ afterAll(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 let currentCookies = new Map<string, string>();
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => (currentCookies.has(name) ? { name, value: currentCookies.get(name)! } : undefined) }),
+  // No reverse-proxy identity in these tests.
+  headers: async () => new Headers(),
 }));
 
 type Jar = Map<string, string>;

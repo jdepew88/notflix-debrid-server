@@ -25,7 +25,7 @@ import {
   type VerifiedSource,
 } from "./source-candidates";
 import { candidateScore, type RankingPreferences } from "./source-ranking";
-import { evaluateLimits, hasLimits, sourceQualityLimits, type LimitVerdict, type SourceQualityLimits } from "./source-quality";
+import { autoPickSummary, evaluateLimits, hasLimits, resolutionLabel, sourceQualityLimits, type LimitVerdict, type SourceQualityLimits } from "./source-quality";
 import type { StremioStream } from "./stremio-streams";
 import { getProfilePreferences } from "./users";
 import { orderedAudioLanguages, type ProfilePreferences } from "./profile-preferences";
@@ -120,6 +120,8 @@ export interface StartPlaybackResult {
 export interface SourceQualitySummary {
   preset: string;
   label: string;
+  /** Viewer copy: "Auto picks up to 720p." */
+  summary?: string;
   /** Verdict for the release that is playing ("outside" only when the viewer chose it explicitly). */
   status?: LimitVerdict["status"];
   reasons?: string[];
@@ -437,7 +439,7 @@ export async function startPlayback(
   const provider = debridProvider();
   const prefs = resolvePreferences(input, settings);
   const limits = sourceQualityLimits(prefs.sourceQuality);
-  const quality: SourceQualitySummary = { preset: limits.preset, label: limits.label };
+  const quality: SourceQualitySummary = { preset: limits.preset, label: limits.label, summary: autoPickSummary(limits) };
   const ranking: RankingPreferences = {
     maxResolution: input.maxResolution ?? settings.maxResolution,
     quality: settings.playbackQuality,
@@ -532,9 +534,9 @@ export async function startPlayback(
         return {
           ok: false,
           code: "outside-profile-limits",
-          error: `No release fits this profile's Source quality (${limits.label}).`,
+          error: `No video fits this profile's ${resolutionLabel(limits.maxResolution) ?? limits.label} limit. Open Source to try another video.`,
           item,
-          details: [`${parts.join(" and ") || "No releases were found"}. Choose a source and use Show all options to pick one anyway.`],
+          details: [`${parts.join(" and ") || "No releases were found"}. In Source, Show all options lists them; Play anyway plays one this time only.`],
           sourceQuality: quality,
         };
       }

@@ -13,7 +13,21 @@
  */
 import type { StreamTraits } from "./source-ranking";
 
-export type SourceQualityPreset = "current" | "720p-2gb" | "1080p-3gb" | "4k-10gb" | "4k-20gb" | "4k-max-70gb";
+/**
+ * The four "Playback quality" presets offered when a profile is created and when an administrator
+ * assigns one. Strict decimal-byte "under" cutoffs: 1.9 GB = 1,900,000,000 bytes, and a file of
+ * exactly that size is outside the limit.
+ */
+export type ProfileQualityPreset = "720p" | "1080p" | "4k" | "4k-unlimited";
+
+/**
+ * Values saved by earlier builds (the source-quality preview). They keep their behavior until an
+ * administrator deliberately assigns one of the four presets; they are never silently remapped.
+ * "current" (also what a profile with no saved value gets) means no extra limits.
+ */
+export type LegacySourceQualityPreset = "current" | "720p-2gb" | "1080p-3gb" | "4k-10gb" | "4k-20gb" | "4k-max-70gb";
+
+export type SourceQualityPreset = ProfileQualityPreset | LegacySourceQualityPreset;
 
 export interface SourceQualityLimits {
   preset: SourceQualityPreset;
@@ -24,40 +38,72 @@ export interface SourceQualityLimits {
   maxFileBytes: number | null;
   /** "under" = strictly less than; "up to" = less than or equal. */
   sizeRule: "under" | "up-to" | null;
+  /** True for the four presets that can be chosen today. */
+  assignable: boolean;
 }
 
 const GB = 1_000_000_000;
 
 export const SOURCE_QUALITY_PRESETS: readonly SourceQualityLimits[] = [
-  { preset: "current", label: "Current behavior", maxResolution: null, maxFileBytes: null, sizeRule: null },
-  { preset: "720p-2gb", label: "720p · under 2 GB", maxResolution: 720, maxFileBytes: 2 * GB, sizeRule: "under" },
-  { preset: "1080p-3gb", label: "1080p · under 3 GB", maxResolution: 1080, maxFileBytes: 3 * GB, sizeRule: "under" },
-  { preset: "4k-10gb", label: "4K · under 10 GB", maxResolution: 2160, maxFileBytes: 10 * GB, sizeRule: "under" },
-  { preset: "4k-20gb", label: "4K · under 20 GB", maxResolution: 2160, maxFileBytes: 20 * GB, sizeRule: "under" },
-  { preset: "4k-max-70gb", label: "4K Max · up to 70 GB", maxResolution: 2160, maxFileBytes: 70 * GB, sizeRule: "up-to" },
+  { preset: "720p", label: "720p", maxResolution: 720, maxFileBytes: 1_900_000_000, sizeRule: "under", assignable: true },
+  { preset: "1080p", label: "1080p", maxResolution: 1080, maxFileBytes: 4_900_000_000, sizeRule: "under", assignable: true },
+  { preset: "4k", label: "4K", maxResolution: 2160, maxFileBytes: 7 * GB, sizeRule: "under", assignable: true },
+  { preset: "4k-unlimited", label: "4K · No size limit", maxResolution: 2160, maxFileBytes: null, sizeRule: null, assignable: true },
+  // Legacy values (kept working, not offered for new choices).
+  { preset: "current", label: "No limits (older profile)", maxResolution: null, maxFileBytes: null, sizeRule: null, assignable: false },
+  { preset: "720p-2gb", label: "720p · under 2 GB (older setting)", maxResolution: 720, maxFileBytes: 2 * GB, sizeRule: "under", assignable: false },
+  { preset: "1080p-3gb", label: "1080p · under 3 GB (older setting)", maxResolution: 1080, maxFileBytes: 3 * GB, sizeRule: "under", assignable: false },
+  { preset: "4k-10gb", label: "4K · under 10 GB (older setting)", maxResolution: 2160, maxFileBytes: 10 * GB, sizeRule: "under", assignable: false },
+  { preset: "4k-20gb", label: "4K · under 20 GB (older setting)", maxResolution: 2160, maxFileBytes: 20 * GB, sizeRule: "under", assignable: false },
+  { preset: "4k-max-70gb", label: "4K Max · up to 70 GB (older setting)", maxResolution: 2160, maxFileBytes: 70 * GB, sizeRule: "up-to", assignable: false },
 ];
 
+/** The four presets, in menu order. */
+export const PROFILE_QUALITY_PRESETS: readonly SourceQualityLimits[] = SOURCE_QUALITY_PRESETS.filter((p) => p.assignable);
+
+/** One short line per preset, for menus. */
 export const SOURCE_QUALITY_HELP: Record<SourceQualityPreset, string> = {
-  current: "No extra limits. Notflix picks releases exactly as it always has.",
-  "720p-2gb": "Smallest files. Good for slow connections or small screens.",
-  "1080p-3gb": "Full HD with modest file sizes.",
-  "4k-10gb": "Allows 4K, but only compact encodes.",
-  "4k-20gb": "Allows 4K with room for higher bitrates.",
-  "4k-max-70gb": "Allows very large 4K files, including most REMUXes. Needs a fast connection.",
+  "720p": "Up to 720p, under 1.9 GB per video. Smallest files.",
+  "1080p": "Up to 1080p, under 4.9 GB per video.",
+  "4k": "Up to 4K, under 7 GB per video.",
+  "4k-unlimited": "Up to 4K, any file size. Needs a fast connection.",
+  current: "No extra limits. Notflix picks videos exactly as it always has.",
+  "720p-2gb": "Up to 720p, under 2 GB per video.",
+  "1080p-3gb": "Up to 1080p, under 3 GB per video.",
+  "4k-10gb": "Up to 4K, under 10 GB per video.",
+  "4k-20gb": "Up to 4K, under 20 GB per video.",
+  "4k-max-70gb": "Up to 4K, up to 70 GB per video.",
 };
 
+/** What a profile that has never saved a value gets: today's behavior, no extra limits. */
 export const DEFAULT_SOURCE_QUALITY: SourceQualityPreset = "current";
+/** What a newly created profile gets unless the creator picks another preset. */
+export const DEFAULT_NEW_PROFILE_QUALITY: ProfileQualityPreset = "720p";
 
 export function isSourceQualityPreset(v: unknown): v is SourceQualityPreset {
   return SOURCE_QUALITY_PRESETS.some((p) => p.preset === v);
 }
 
+/** One of the four presets that can be chosen at creation or assigned by an administrator. */
+export function isProfileQualityPreset(v: unknown): v is ProfileQualityPreset {
+  return PROFILE_QUALITY_PRESETS.some((p) => p.preset === v);
+}
+
 export function sourceQualityLimits(preset: SourceQualityPreset | undefined | null): SourceQualityLimits {
-  return SOURCE_QUALITY_PRESETS.find((p) => p.preset === preset) ?? SOURCE_QUALITY_PRESETS[0];
+  return SOURCE_QUALITY_PRESETS.find((p) => p.preset === preset) ?? SOURCE_QUALITY_PRESETS.find((p) => p.preset === DEFAULT_SOURCE_QUALITY)!;
 }
 
 export function hasLimits(limits: SourceQualityLimits): boolean {
   return limits.maxResolution != null || limits.maxFileBytes != null;
+}
+
+/**
+ * The one sentence viewers see about their limit ("Auto picks up to 720p."). Sizes stay out of it:
+ * viewers pick by resolution, and the picker explains a size reason where one applies.
+ */
+export function autoPickSummary(limits: SourceQualityLimits): string {
+  if (!hasLimits(limits)) return "Auto picks the best video available.";
+  return `Auto picks up to ${resolutionLabel(limits.maxResolution) ?? "any resolution"}.`;
 }
 
 // --- Facts ----------------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDataPath } from "./data-path";
 import {
@@ -11,7 +11,10 @@ import {
   parseSessionToken,
   sessionCookieOptions,
 } from "./session";
-import { getUserById, isAdminRole, readUserState, roleOf, type AccountRole, type UserAccount, type UserState } from "./users";
+import { getUserById, isAdminRole, ownerAccount, readUserState, roleOf, type AccountRole, type UserAccount, type UserState } from "./users";
+import { identityFromHeaders, type ProxyIdentity } from "./proxy-identity";
+import { getGrant, touchGrant, type DeviceGrant } from "./device-auth";
+import { serverConfig } from "./install/runtime";
 import { profileMaturity, strictestLevel, type MaturityLevel } from "./maturity";
 import type { UserProfile } from "./types";
 
@@ -68,31 +71,86 @@ export function needsRehash(stored: string): boolean {
   return N < SCRYPT_PARAMS.N || r < SCRYPT_PARAMS.r || p < SCRYPT_PARAMS.p;
 }
 
-/** The signed-in account, if its session token is valid and still current (not revoked by a password change). */
-async function sessionAccount(): Promise<UserAccount | null> {
+/**
+ * How this request is signed in:
+ *  - password: the Notflix sign-in form (cookie session), as before;
+ *  - authentik: a verified identity from the authentik forward-auth proxy (lib/proxy-identity.ts);
+ *  - device: an app linked through device sign-in (lib/device-auth.ts), with the approver's role.
+ */
+export type SessionAuth =
+  | { kind: "password" }
+  | { kind: "authentik"; identity: ProxyIdentity }
+  | { kind: "device"; grant: DeviceGrant; exp: number };
+
+interface SessionContext {
+  user: UserAccount;
+  role: AccountRole;
+  auth: SessionAuth;
+}
+
+/**
+ * The Notflix account approved authentik viewers use: `authentik.accountId` when it exists, else the
+ * owner's account (a household shares one account and picks profiles inside it).
+ */
+export function authentikAccount(): UserAccount | null {
+  const id = serverConfig().authentik.accountId;
+  return (id ? getUserById(id) : null) ?? ownerAccount();
+}
+
+/** Role an authentik identity gets: administrator only when explicitly listed, otherwise a viewer. */
+export function authentikRole(identity: ProxyIdentity): AccountRole {
+  return identity.admin ? "admin" : "user";
+}
+
+/**
+ * The signed-in account for this request. A verified authentik identity wins (the proxy vouches for
+ * every request it forwards). Otherwise the cookie: a device grant must exist and not be revoked; a
+ * password session must still match the account's session version (a password change revokes it).
+ */
+async function sessionContext(): Promise<SessionContext | null> {
+  const identity = await identityFromHeaders(await headers());
+  if (identity) {
+    const user = authentikAccount();
+    return user ? { user, role: authentikRole(identity), auth: { kind: "authentik", identity } } : null;
+  }
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const parsed = await parseSessionToken(token);
   if (!parsed) return null;
   const user = getUserById(parsed.userId);
-  if (!user || (user.sessionVersion ?? 0) !== parsed.version) return null;
-  return user;
+  if (!user) return null;
+  if (parsed.grant) {
+    const grant = getGrant(parsed.grant);
+    if (!grant || grant.revokedAt || grant.userId !== user.id) return null;
+    touchGrant(grant.id);
+    // Never more than the account itself has.
+    const role = roleOf(user) === "user" ? "user" : grant.role;
+    return { user, role, auth: { kind: "device", grant, exp: parsed.exp } };
+  }
+  if ((user.sessionVersion ?? 0) !== parsed.version) return null;
+  return { user, role: roleOf(user), auth: { kind: "password" } };
 }
 
 export async function getSessionUserId(): Promise<string | null> {
-  return (await sessionAccount())?.id ?? null;
+  return (await sessionContext())?.user.id ?? null;
 }
 
 /** Session user that still exists in the account store (a valid signature alone is not enough). */
 export async function getSessionUser(): Promise<{ id: string; name: string; role: AccountRole } | null> {
-  const user = await sessionAccount();
-  return user ? { id: user.id, name: user.name, role: roleOf(user) } : null;
+  const ctx = await sessionContext();
+  return ctx ? { id: ctx.user.id, name: ctx.user.name, role: ctx.role } : null;
+}
+
+/** Whether the person is identified by authentik (now, or when they approved this device). */
+export function identityVerified(auth: SessionAuth): boolean {
+  return auth.kind === "authentik" || (auth.kind === "device" && auth.grant.via === "authentik");
 }
 
 export interface Viewer {
   user: UserAccount;
   role: AccountRole;
+  auth: SessionAuth;
   state: UserState;
   /** The profile this browser selected (server-verified via the signed profile cookie), if any. */
   profile: UserProfile | null;
@@ -104,15 +162,16 @@ export interface Viewer {
 }
 
 export async function getViewer(): Promise<Viewer | null> {
-  const user = await sessionAccount();
-  if (!user) return null;
+  const ctx = await sessionContext();
+  if (!ctx) return null;
+  const { user } = ctx;
   const state = readUserState(user.id);
   const cookieStore = await cookies();
   const token = cookieStore.get(PROFILE_COOKIE)?.value;
   const profileId = token ? await parseProfileToken(token, user.id) : null;
   const profile = profileId ? state.profiles.find((p) => p.id === profileId) ?? null : null;
   const maturity = profile ? profileMaturity(profile) : strictestLevel(state.profiles.map(profileMaturity));
-  return { user, role: roleOf(user), state, profile, maturity };
+  return { user, role: ctx.role, auth: ctx.auth, state, profile, maturity };
 }
 
 const UNAUTHORIZED = () => NextResponse.json({ error: "Sign in required" }, { status: 401 });

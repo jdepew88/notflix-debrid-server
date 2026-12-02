@@ -7,6 +7,7 @@ import { BrandLoader, NotflixWordmark } from "@/components/brand/Logo";
 import { useAppStore } from "@/lib/store";
 import { selectProfile } from "@/lib/profile-client";
 import { disableBrowserNotifications } from "@/lib/notifications/browser";
+import { signOut } from "@/lib/auth-client";
 import { ProfileAvatar } from "@/components/profile/ProfileAvatar";
 import { ProfileEditor } from "@/components/profile/ProfileEditor";
 import { PinDialog } from "@/components/profile/PinDialog";
@@ -126,9 +127,8 @@ function ProfilesScreen() {
             type="button"
             onClick={async () => {
               await disableBrowserNotifications();
-              await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
               useAppStore.getState().logoutLocal();
-              window.location.href = "/";
+              await signOut();
             }}
             className="focus-ring rounded-control px-3 py-2 text-sm text-ink-3 transition-colors hover:text-ink"
           >
@@ -178,6 +178,9 @@ function ProfilesScreen() {
                     )}
                   </span>
                   <span className={TILE_NAME}>{profile.name}</span>
+                  {managing && profile.sourceQualityLabel && (
+                    <span className="-mt-2 text-xs text-ink-4" data-testid="profile-quality-label">{profile.sourceQualityLabel}</span>
+                  )}
                 </button>
               </li>
             );
@@ -221,7 +224,9 @@ function ProfilesScreen() {
           mode={editing.mode}
           profile={editingProfile}
           unlockPin={editing.mode === "edit" ? editing.unlockPin : undefined}
-          canDelete={profiles.length > 1}
+          canDelete={profiles.length > 1 && Boolean(user?.canManageProfiles)}
+          canManage={Boolean(user?.canManageProfiles)}
+          identityVerified={Boolean(user?.identityVerified)}
           onClose={() => setEditing(null)}
         />
       )}
