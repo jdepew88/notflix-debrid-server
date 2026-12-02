@@ -232,7 +232,7 @@ describe("automatic selection honors the profile's Source quality", () => {
     profilePreset = "4k-20gb";
     const res = await play();
     expect(res).toMatchObject({ ok: false, code: "outside-profile-limits", error: "No video fits this profile's 4K limit. Open Source to try another video." });
-    expect(res.ok ? "" : res.details[0]).toMatch(/1 release is outside the limits/);
+    expect(res.ok ? "" : res.details[0]).toMatch(/1 video is outside the limit/);
 
     profilePreset = "4k-max-70gb";
     expect((await play()).ok).toBe(true);

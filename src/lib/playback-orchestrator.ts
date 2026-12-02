@@ -528,15 +528,15 @@ export async function startPlayback(
       if (gate.eligible.length === 0) {
         timing.probeMs = Date.now() - t1;
         const parts = [
-          gate.outside ? `${gate.outside} release${gate.outside === 1 ? " is" : "s are"} outside the limits` : "",
-          gate.unknown ? `${gate.unknown} couldn't be measured` : "",
+          gate.outside ? `${gate.outside} video${gate.outside === 1 ? " is" : "s are"} outside the limit` : "",
+          gate.unknown ? `${gate.unknown} couldn't be checked` : "",
         ].filter(Boolean);
         return {
           ok: false,
           code: "outside-profile-limits",
           error: `No video fits this profile's ${resolutionLabel(limits.maxResolution) ?? limits.label} limit. Open Source to try another video.`,
           item,
-          details: [`${parts.join(" and ") || "No releases were found"}. In Source, Show all options lists them; Play anyway plays one this time only.`],
+          details: [`${parts.join(" and ") || "No videos were found"}. In Source, Show all options lists them; Play anyway plays one this time only.`],
           sourceQuality: quality,
         };
       }
@@ -576,13 +576,13 @@ export async function startPlayback(
           const verdict = sessionLimitVerdict(stream, created.source, limits, enriched.season, enriched.episode);
           if (verdict.status === "outside") {
             rejectedByLimits++;
-            details.push(`${option?.label ?? `Source ${index + 1}`}: outside this profile's Source quality once checked (${verdict.reasons.join("; ")})`);
+            details.push(`${option?.label ?? `Source ${index + 1}`}: outside this profile's limit once checked (${verdict.reasons.join("; ")})`);
             await engineFetch(`/sessions/${created.id}`, { method: "DELETE", session: { token: created.token, owner: input.userId }, timeoutMs: 10_000 }).catch(() => undefined);
             continue;
           }
         }
         timing.totalMs = Date.now() - started;
-        if (rejectedByLimits > 0) notices.push(`Skipped ${rejectedByLimits} release${rejectedByLimits === 1 ? "" : "s"} that turned out to be outside this profile's Source quality.`);
+        if (rejectedByLimits > 0) notices.push(`Skipped ${rejectedByLimits} release${rejectedByLimits === 1 ? "" : "s"} that turned out to be outside this profile's limit.`);
         if (tried > 1) notices.push(`Picked an alternate release after ${tried - 1} unavailable source(s).`);
         const withLanguage = listed.candidates.filter((c) => c.verified && c.verified.audioLanguages.some((l) => ranking.audioLanguages?.includes(l))).length;
         return finish(input, settings, prefs, created, {
@@ -610,7 +610,7 @@ export async function startPlayback(
   }
 
   if (!engineDown && listed?.playable.length && hasLimits(limits) && input.streamIndex == null) {
-    details.unshift(`Only releases within this profile's Source quality (${limits.label}) were tried. Choose a source and use Show all options for others.`);
+    details.unshift(`Only videos within this profile's ${resolutionLabel(limits.maxResolution) ?? limits.label} limit were tried. Open Source to try another video.`);
   }
   return {
     ok: false,

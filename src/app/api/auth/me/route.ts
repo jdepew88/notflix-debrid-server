@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
       name: viewer.user.name,
       // Who is signed in when it is not the account itself (authentik user, or the approver of a linked device).
       ...(auth.kind === "authentik" ? { displayName: auth.identity.name ?? auth.identity.username } : {}),
+      ...(auth.kind === "device" ? { displayName: auth.grant.approverName } : {}),
       role: viewer.role,
       isAdmin: admin,
       // "password" (Notflix sign-in), "authentik" (signed in through authentik) or "device" (linked app).
