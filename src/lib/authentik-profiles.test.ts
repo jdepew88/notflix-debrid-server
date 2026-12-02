@@ -32,8 +32,8 @@ function jwt(claims: Record<string, unknown>, opts: { secret?: string; alg?: str
   const sig = createHmac("sha256", opts.secret ?? SECRET).update(`${head}.${body}`).digest("base64url");
   return `${head}.${body}.${opts.alg === "none" ? "" : sig}`;
 }
-const JIM = { sub: "sub-jim", preferred_username: "jim", email: "jim@example.test", name: "Jim", groups: ["notflix-viewers"] };
-const ADMIN = { sub: "sub-admin", preferred_username: "joe", email: "joe@example.test", name: "Joe", groups: ["notflix-viewers", "DTC owners"] };
+const VIEWER = { sub: "sub-sam", preferred_username: "sam", email: "sam@example.test", name: "Sam", groups: ["notflix-viewers"] };
+const ADMIN = { sub: "sub-admin", preferred_username: "alex", email: "alex@example.test", name: "Alex", groups: ["notflix-viewers", "notflix-admins"] };
 
 type Jar = Map<string, string>;
 interface Req {
@@ -94,7 +94,7 @@ const POST = (body: unknown, more: Req = {}): Req => ({ method: "POST", body, ..
 
 function enableAuthentik(patch: Partial<import("./install/runtime").ServerConfig["authentik"]> = {}) {
   runtime.updateConfig((c) => {
-    c.authentik = { ...c.authentik, enabled: true, publicUrl: "https://notflix.example.test", adminGroups: ["DTC owners"], adminUsers: [], viewerGroups: [], ...patch };
+    c.authentik = { ...c.authentik, enabled: true, publicUrl: "https://notflix.example.test", adminGroups: ["notflix-admins"], adminUsers: [], viewerGroups: [], ...patch };
   });
 }
 
@@ -110,7 +110,7 @@ beforeAll(async () => {
   });
   runtime.saveSecrets({ authentikJwtSecret: SECRET });
   enableAuthentik();
-  const owner = await users.createOwner("joe", "owner-password-1");
+  const owner = await users.createOwner("alex", "owner-password-1");
   ownerId = owner.id;
   routes = {
     me: await import("@/app/api/auth/me/route"),
@@ -125,7 +125,7 @@ beforeAll(async () => {
     devices: await import("@/app/api/auth/devices/route"),
   };
   proxy = (await import("@/proxy")).proxy;
-  const login = await call(routes.login.POST, "/api/auth/login", POST({ name: "joe", password: "owner-password-1" }, { jar: ownerJar }));
+  const login = await call(routes.login.POST, "/api/auth/login", POST({ name: "alex", password: "owner-password-1" }, { jar: ownerJar }));
   expect(login.status).toBe(200);
 });
 afterAll(() => {
@@ -140,21 +140,21 @@ const profileNamed = (name: string) => users.readUserState(ownerId).profiles.fin
 
 describe("authentik identity", () => {
   it("signs an approved viewer into the household account as a viewer, without a Notflix password", async () => {
-    const me = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: JIM });
+    const me = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: VIEWER });
     expect(me.status).toBe(200);
-    expect(me.body.user).toMatchObject({ id: ownerId, role: "user", isAdmin: false, auth: "authentik", identityVerified: true, canManageProfiles: false, displayName: "Jim" });
+    expect(me.body.user).toMatchObject({ id: ownerId, role: "user", isAdmin: false, auth: "authentik", identityVerified: true, canManageProfiles: false, displayName: "Sam" });
   });
 
   it("makes only explicitly listed groups or users administrators", async () => {
     expect((await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: ADMIN })).body.user).toMatchObject({ role: "admin", isAdmin: true });
-    enableAuthentik({ adminGroups: [], adminUsers: ["JIM@example.test"] });
-    expect((await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: JIM })).body.user).toMatchObject({ role: "admin" });
+    enableAuthentik({ adminGroups: [], adminUsers: ["SAM@example.test"] });
+    expect((await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: VIEWER })).body.user).toMatchObject({ role: "admin" });
     enableAuthentik();
   });
 
   it("never grants access without a valid identity from a trusted proxy", async () => {
     // Plain X-authentik-* headers (what a LAN client could send) are ignored.
-    const forgedHeaders = await call(routes.me.GET, "/api/auth/me", { extraHeaders: { "x-authentik-username": "joe", "x-authentik-groups": "DTC owners" } });
+    const forgedHeaders = await call(routes.me.GET, "/api/auth/me", { extraHeaders: { "x-authentik-username": "alex", "x-authentik-groups": "notflix-admins" } });
     expect(forgedHeaders.status).toBe(401);
     // A JWT signed with the wrong key, an unsigned one, an expired one.
     expect((await call(routes.me.GET, "/api/auth/me", { identity: jwt(ADMIN, { secret: "not-the-provider-secret-at-all!!" }) })).status).toBe(401);
@@ -180,21 +180,21 @@ describe("authentik identity", () => {
 
   it("checks viewer groups, issuer and audience when configured", async () => {
     enableAuthentik({ viewerGroups: ["notflix-viewers"] });
-    expect((await call(routes.me.GET, "/api/auth/me", { identity: { ...JIM, groups: ["someone-else"] } })).status).toBe(401);
-    expect((await call(routes.me.GET, "/api/auth/me", { identity: JIM })).status).toBe(200);
-    enableAuthentik({ issuer: "https://auth.example.test/application/o/dm-notflix/", audience: "client-1" });
-    expect((await call(routes.me.GET, "/api/auth/me", { identity: JIM })).status).toBe(401);
-    expect((await call(routes.me.GET, "/api/auth/me", { identity: { ...JIM, iss: "https://auth.example.test/application/o/dm-notflix/", aud: "client-1" } })).status).toBe(200);
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: { ...VIEWER, groups: ["someone-else"] } })).status).toBe(401);
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: VIEWER })).status).toBe(200);
+    enableAuthentik({ issuer: "https://auth.example.test/application/o/notflix/", audience: "client-1" });
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: VIEWER })).status).toBe(401);
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: { ...VIEWER, iss: "https://auth.example.test/application/o/notflix/", aud: "client-1" } })).status).toBe(200);
     enableAuthentik({ issuer: "", audience: "" });
   });
 
   it("lets the request proxy through for a verified identity and lands on the profile picker", async () => {
-    const page = await proxy(request("/", { identity: JIM }));
+    const page = await proxy(request("/", { identity: VIEWER }));
     expect(page.status).toBe(307);
     expect(page.headers.get("location")).toMatch(/\/profiles$/);
-    expect((await proxy(request("/api/user/state", { identity: JIM }))).status).toBe(200);
-    expect((await proxy(request("/api/user/state", { identity: JIM, peer: "10.0.0.9" }))).status).toBe(401);
-    const forged = await proxy(request("/browse", { extraHeaders: { "x-authentik-username": "joe" } }));
+    expect((await proxy(request("/api/user/state", { identity: VIEWER }))).status).toBe(200);
+    expect((await proxy(request("/api/user/state", { identity: VIEWER, peer: "10.0.0.9" }))).status).toBe(401);
+    const forged = await proxy(request("/browse", { extraHeaders: { "x-authentik-username": "alex" } }));
     expect(forged.headers.get("location")).toMatch(/\/\?next=%2Fbrowse$/);
   });
 
@@ -211,18 +211,18 @@ describe("authentik identity", () => {
 
 describe("profiles and playback quality", () => {
   it("lets a viewer create a profile in one step: default 720p, no password even with a Kids profile", async () => {
-    const res = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Jim" }, { identity: JIM }));
+    const res = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Sam" }, { identity: VIEWER }));
     expect(res.status).toBe(200);
-    expect(res.body.profile).toMatchObject({ name: "Jim", sourceQuality: "720p", sourceQualityLabel: "720p" });
-    expect(users.getProfilePreferences(ownerId, profileNamed("Jim").id).sourceQuality).toBe("720p");
+    expect(res.body.profile).toMatchObject({ name: "Sam", sourceQuality: "720p", sourceQualityLabel: "720p" });
+    expect(users.getProfilePreferences(ownerId, profileNamed("Sam").id).sourceQuality).toBe("720p");
   });
 
   it("accepts any of the four presets at creation, and nothing else", async () => {
-    const big = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Den TV", sourceQuality: "4k-unlimited" }, { identity: JIM }));
+    const big = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Den TV", sourceQuality: "4k-unlimited" }, { identity: VIEWER }));
     expect(big.body.profile).toMatchObject({ sourceQuality: "4k-unlimited", sourceQualityLabel: "4K · No size limit" });
-    const legacy = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Old", sourceQuality: "4k-max-70gb" }, { identity: JIM }));
+    const legacy = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Old", sourceQuality: "4k-max-70gb" }, { identity: VIEWER }));
     expect(legacy.status).toBe(400);
-    const junk = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Junk", sourceQuality: "8k" }, { identity: JIM }));
+    const junk = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Junk", sourceQuality: "8k" }, { identity: VIEWER }));
     expect(junk.status).toBe(400);
   });
 
@@ -234,40 +234,40 @@ describe("profiles and playback quality", () => {
   });
 
   it("does not let viewers change a saved preset, delete profiles, or change locks", async () => {
-    const jim = profileNamed("Jim");
-    const set = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: jim.id, sourceQuality: "4k-unlimited" }, { identity: JIM }));
+    const sam = profileNamed("Sam");
+    const set = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: sam.id, sourceQuality: "4k-unlimited" }, { identity: VIEWER }));
     expect(set).toMatchObject({ status: 403, body: { code: "admin_only" } });
-    const del = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "delete", profileId: profileNamed("Den TV").id }, { identity: JIM }));
+    const del = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "delete", profileId: profileNamed("Den TV").id }, { identity: VIEWER }));
     expect(del).toMatchObject({ status: 403, body: { code: "admin_only" } });
-    const pin = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setPin", profileId: jim.id, pin: "1234" }, { identity: JIM }));
+    const pin = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setPin", profileId: sam.id, pin: "1234" }, { identity: VIEWER }));
     expect(pin).toMatchObject({ status: 403, body: { code: "admin_only" } });
-    const kids = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "restrictions", profileId: jim.id, isKids: false, maturity: "all" }, { identity: JIM }));
+    const kids = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "restrictions", profileId: sam.id, isKids: false, maturity: "all" }, { identity: VIEWER }));
     expect(kids).toMatchObject({ status: 403, body: { code: "admin_only" } });
-    expect(users.getProfilePreferences(ownerId, jim.id).sourceQuality).toBe("720p");
+    expect(users.getProfilePreferences(ownerId, sam.id).sourceQuality).toBe("720p");
   });
 
   it("ignores a preset sent with ordinary preference saves (any role), but saves the rest", async () => {
     const jar: Jar = new Map();
-    const jim = profileNamed("Jim");
-    const select = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "select", profileId: jim.id }, { identity: JIM, jar }));
+    const sam = profileNamed("Sam");
+    const select = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "select", profileId: sam.id }, { identity: VIEWER, jar }));
     expect(select.status).toBe(200);
     const put = await call<{ preferences: Record<string, unknown> }>(routes.state.PUT, "/api/user/state", {
       method: "PUT",
       body: { action: "setPreferences", preferences: { sourceQuality: "4k-unlimited", subtitleLanguage: "fr" } },
-      identity: JIM,
+      identity: VIEWER,
       jar,
     });
     expect(put.status).toBe(200);
     expect(put.body.preferences).toMatchObject({ sourceQuality: "720p", subtitleLanguage: "fr" });
-    expect(users.getProfilePreferences(ownerId, jim.id)).toMatchObject({ sourceQuality: "720p", subtitleLanguage: "fr" });
+    expect(users.getProfilePreferences(ownerId, sam.id)).toMatchObject({ sourceQuality: "720p", subtitleLanguage: "fr" });
   });
 
   it("lets an authentik administrator assign a preset and delete a profile without a password", async () => {
-    const jim = profileNamed("Jim");
-    const set = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: jim.id, sourceQuality: "1080p" }, { identity: ADMIN }));
+    const sam = profileNamed("Sam");
+    const set = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: sam.id, sourceQuality: "1080p" }, { identity: ADMIN }));
     expect(set.status).toBe(200);
     expect(set.body.profile).toMatchObject({ sourceQuality: "1080p" });
-    const legacy = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: jim.id, sourceQuality: "4k-20gb" }, { identity: ADMIN }));
+    const legacy = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: sam.id, sourceQuality: "4k-20gb" }, { identity: ADMIN }));
     expect(legacy.status).toBe(400);
     const del = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "delete", profileId: profileNamed("Den TV").id }, { identity: ADMIN }));
     expect(del.status).toBe(200);
@@ -294,7 +294,7 @@ describe("profiles and playback quality", () => {
   });
 
   it("still lets the owner (password session) assign presets", async () => {
-    const res = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: profileNamed("Jim").id, sourceQuality: "720p" }, { jar: ownerJar }));
+    const res = await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: profileNamed("Sam").id, sourceQuality: "720p" }, { jar: ownerJar }));
     expect(res.status).toBe(200);
   });
 
@@ -302,7 +302,7 @@ describe("profiles and playback quality", () => {
     const jar: Jar = new Map();
     const kids = users.readUserState(ownerId).profiles.find((p) => p.isKids)!;
     await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "select", profileId: kids.id }, { identity: ADMIN, jar }));
-    expect((await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Sneaky" }, { identity: JIM, jar }))).body).toMatchObject({ code: "restricted_profile" });
+    expect((await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "Sneaky" }, { identity: VIEWER, jar }))).body).toMatchObject({ code: "restricted_profile" });
     expect((await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "setSourceQuality", profileId: kids.id, sourceQuality: "4k" }, { identity: ADMIN, jar }))).body).toMatchObject({ code: "admin_only" });
   });
 });
@@ -329,9 +329,9 @@ describe("device sign-in", () => {
 
     // Approving needs a signed-in person; the code alone does nothing.
     expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }))).status).toBe(401);
-    const lookup = await call<{ request: Record<string, unknown> }>(routes.approve.GET, `/api/auth/device/approve?code=${code.userCode}`, { identity: JIM });
+    const lookup = await call<{ request: Record<string, unknown> }>(routes.approve.GET, `/api/auth/device/approve?code=${code.userCode}`, { identity: VIEWER });
     expect(lookup.body.request).toMatchObject({ deviceName: "Living room TV" });
-    expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }, { identity: JIM }))).status).toBe(200);
+    expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }, { identity: VIEWER }))).status).toBe(200);
 
     const done = await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.1.40" }));
     expect(done.status).toBe(200);
@@ -350,8 +350,8 @@ describe("device sign-in", () => {
     // An administrator sees the device and can remove it; the TV is signed out.
     const list = await call<{ devices: Array<{ id: string; deviceName: string; approvedBy: string }> }>(routes.devices.GET, "/api/auth/devices", { identity: ADMIN });
     const device = list.body.devices.find((d) => d.deviceName === "Living room TV")!;
-    expect(device).toMatchObject({ approvedBy: "jim" });
-    expect((await call(routes.devices.GET, "/api/auth/devices", { identity: JIM })).status).toBe(403);
+    expect(device).toMatchObject({ approvedBy: "sam" });
+    expect((await call(routes.devices.GET, "/api/auth/devices", { identity: VIEWER })).status).toBe(403);
     expect((await call(routes.devices.DELETE, `/api/auth/devices?id=${device.id}`, { method: "DELETE", identity: ADMIN })).status).toBe(200);
     expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.1.40" })).status).toBe(401);
   });
@@ -383,7 +383,7 @@ describe("device sign-in", () => {
   });
 
   it("signs an authentik browser out of authentik too", async () => {
-    const res = await call(routes.logout.POST, "/api/auth/logout", POST({}, { identity: JIM }));
+    const res = await call(routes.logout.POST, "/api/auth/logout", POST({}, { identity: VIEWER }));
     expect(res.body).toMatchObject({ signOutUrl: "/outpost.goauthentik.io/sign_out" });
   });
 });
@@ -392,7 +392,7 @@ describe("provider signed with a certificate (JWKS, no shared secret)", () => {
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const JWKS_URL = "http://127.0.0.1:9000/application/o/dm-notflix/jwks/";
+  const JWKS_URL = "http://127.0.0.1:9000/application/o/notflix/jwks/";
   let jwksFetches = 0;
 
   function signed(claims: Record<string, unknown>, alg: "RS256" | "ES256", key: KeyObject, kid: string) {
@@ -426,7 +426,7 @@ describe("provider signed with a certificate (JWKS, no shared secret)", () => {
   });
 
   it("accepts RS256 and ES256 tokens signed by the provider's keys", async () => {
-    const r = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: signed(JIM, "RS256", rsa.privateKey, "rsa-1") });
+    const r = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: signed(VIEWER, "RS256", rsa.privateKey, "rsa-1") });
     expect(r.body.user).toMatchObject({ auth: "authentik", role: "user" });
     const e = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { identity: signed(ADMIN, "ES256", ec.privateKey, "ec-1") });
     expect(e.body.user).toMatchObject({ auth: "authentik", role: "admin" });
