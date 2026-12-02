@@ -36,6 +36,23 @@ mDNS, and also supports manually entering the server address. It is only a clien
 be installed and running separately, with **LAN access** on and **Let TVs find this server
 automatically** enabled (Settings → Server & storage). See the app's README for what has been tested.
 
+## Quick start (Docker: Windows, macOS, Linux)
+
+New to Docker? [docs/DOCKER.md](docs/DOCKER.md) walks through every step, from installing Docker
+Desktop to connecting the TV and phone apps.
+
+```
+git clone https://github.com/jdepew88/notflix-debrid.git
+cd notflix-debrid
+docker compose up -d                 # first start builds the image (5–15 minutes)
+docker compose logs notflix          # shows the one-time setup code
+```
+
+Open **http://localhost:8420**, type the setup code, create your owner account and enter your TMDB
+key and Real-Debrid token. Your settings, accounts and profiles live in the `notflix-data` volume, so
+`docker compose down`, updates and rebuilds keep them. Apps connect with this computer's LAN address,
+for example `192.168.0.20:8420`.
+
 ## Quick start (Windows)
 
 1. **Download** — on GitHub click **Code → Download ZIP**, then extract it (any folder; spaces are fine).
@@ -78,6 +95,7 @@ the wizard step by step: [docs/ONBOARDING.md](docs/ONBOARDING.md).
 
 | | |
 |---|---|
+| [DOCKER.md](docs/DOCKER.md) | Running Notflix with Docker Compose: install, first run, apps, volumes, updates, proxy, troubleshooting |
 | [INSTALL-WINDOWS.md](docs/INSTALL-WINDOWS.md) | Installing, starting, stopping, updating, troubleshooting |
 | [ONBOARDING.md](docs/ONBOARDING.md) | Every setup step explained |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | Data folder layout, settings files, ports, cache, environment overrides |
@@ -87,7 +105,8 @@ the wizard step by step: [docs/ONBOARDING.md](docs/ONBOARDING.md).
 | [SECURITY.md](docs/SECURITY.md) | Credentials, accounts, network exposure, threat model |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Web app, API, media engine and their contracts; tests |
 | [RELEASING.md](docs/RELEASING.md) | Test suites, what needs live credentials, publishing a release |
-| [ROADMAP.md](docs/ROADMAP.md) | Linux, macOS, Docker, more debrid providers |
+| [AUTHENTIK.md](docs/AUTHENTIK.md) | Optional single sign-on through an authentik forward-auth proxy |
+| [ROADMAP.md](docs/ROADMAP.md) | Linux, macOS, more debrid providers |
 
 ## Project layout
 

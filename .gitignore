@@ -36,6 +36,7 @@ users.json
 # env files - never commit secrets (Notflix does not need a .env file)
 .env
 .env.*
+!.env.example
 
 # tests and generated media
 /coverage

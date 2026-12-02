@@ -1,0 +1,25 @@
+# Notflix with Docker Compose. Start:  docker compose up -d   Then open http://<this computer>:8420
+# Full guide: docs/DOCKER.md. Optional settings: copy .env.example to .env.
+services:
+  notflix:
+    build: .
+    image: notflix:local
+    container_name: notflix
+    # Name shown to apps and on the network (instead of a random container ID).
+    hostname: notflix
+    restart: unless-stopped
+    ports:
+      # <port on this computer>:<port in the container>. Change only the left number.
+      - "${NOTFLIX_PORT:-8420}:8420"
+    environment:
+      TZ: "${TZ:-UTC}"
+      # LAN discovery (mDNS) cannot leave Docker's default network, and would announce the container's
+      # internal address. Apps connect by typing this computer's address instead. For discovery on a
+      # Linux host, use compose.host-network.yaml (see docs/DOCKER.md).
+      NOTFLIX_ADVERTISE: "0"
+    volumes:
+      # Accounts, profiles, watch history, settings, credentials and the video cache.
+      - notflix-data:/data
+
+volumes:
+  notflix-data:

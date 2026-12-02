@@ -129,11 +129,17 @@ function userStatePath(userId: string): string {
 }
 
 function defaultUserState(mainName?: string): UserState {
+  const profiles = defaultProfiles(mainName).map((p) => ({ ...p, id: randomUUID(), createdAt: new Date().toISOString() }));
   return {
-    profiles: defaultProfiles(mainName).map((p) => ({ ...p, id: randomUUID(), createdAt: new Date().toISOString() })),
+    profiles,
     activeProfileId: null,
     myListByProfile: {},
     continueWatchingByProfile: {},
+    // A new account's starting profiles are new profiles too: they get the default playback quality.
+    // (Existing accounts never pass through here, so their saved or missing values are untouched.)
+    preferencesByProfile: Object.fromEntries(
+      profiles.map((p) => [p.id, { ...normalizeProfilePreferences(undefined), sourceQuality: DEFAULT_NEW_PROFILE_QUALITY }])
+    ),
   };
 }
 

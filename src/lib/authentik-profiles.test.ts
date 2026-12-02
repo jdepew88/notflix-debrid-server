@@ -161,8 +161,8 @@ describe("authentik identity", () => {
     expect((await call(routes.me.GET, "/api/auth/me", { identity: jwt(ADMIN, { alg: "none" }) })).status).toBe(401);
     expect((await call(routes.me.GET, "/api/auth/me", { identity: jwt({ ...ADMIN, exp: Math.floor(Date.now() / 1000) - 3600 }) })).status).toBe(401);
     // A valid JWT, but sent straight to Notflix from another machine on the LAN.
-    expect((await call(routes.me.GET, "/api/auth/me", { identity: ADMIN, peer: "192.168.1.50" })).status).toBe(401);
-    expect((await call(routes.me.GET, "/api/auth/me", { identity: ADMIN, peer: "::ffff:192.168.1.50" })).status).toBe(401);
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: ADMIN, peer: "192.168.0.50" })).status).toBe(401);
+    expect((await call(routes.me.GET, "/api/auth/me", { identity: ADMIN, peer: "::ffff:192.168.0.50" })).status).toBe(401);
     expect((await call(routes.me.GET, "/api/auth/me", { identity: ADMIN, peer: "::ffff:127.0.0.1" })).status).toBe(200);
   });
 
@@ -275,10 +275,17 @@ describe("profiles and playback quality", () => {
   });
 
   it("keeps existing profiles: no saved value means no limits; legacy values stay until an admin changes them", async () => {
+    const fresh = users.readUserState(ownerId);
+    const main = fresh.profiles[0];
+    const kids = fresh.profiles.find((p) => p.isKids)!;
+    // A new account's starting profiles get the default playback quality.
+    expect(fresh.preferencesByProfile?.[main.id]?.sourceQuality).toBe("720p");
+    expect(fresh.preferencesByProfile?.[kids.id]?.sourceQuality).toBe("720p");
+    // Profiles from before this setting existed have nothing stored.
+    const legacy = structuredClone(fresh);
+    for (const p of [main, kids]) delete (legacy.preferencesByProfile![p.id] as { sourceQuality?: unknown }).sourceQuality;
+    users.writeUserState(ownerId, legacy);
     const state = users.readUserState(ownerId);
-    const main = state.profiles[0];
-    const kids = state.profiles.find((p) => p.isKids)!;
-    // Created before this setting existed: nothing stored.
     expect(state.preferencesByProfile?.[main.id]?.sourceQuality).toBeUndefined();
     expect(users.publicUserState(state).profiles.find((p) => p.id === main.id)).toMatchObject({ sourceQuality: "current" });
     // A preview-era value.
@@ -312,7 +319,7 @@ describe("device sign-in", () => {
     const res = await call<{ deviceCode: string; userCode: string; verificationUriComplete: string; interval: number }>(
       routes.start.POST,
       "/api/auth/device/start",
-      POST({ deviceName: name, platform: "android-tv" }, { peer: "192.168.1.40" })
+      POST({ deviceName: name, platform: "android-tv" }, { peer: "192.168.0.40" })
     );
     expect(res.status).toBe(200);
     return res.body;
@@ -324,8 +331,8 @@ describe("device sign-in", () => {
     expect(code.userCode).toMatch(/^[A-Z]{4}-[A-Z]{4}$/);
     expect(code.verificationUriComplete).toBe(`https://notflix.example.test/link?code=${code.userCode}`);
 
-    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.1.40" }))).body).toMatchObject({ code: "authorization_pending" });
-    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.1.40" }))).body).toMatchObject({ code: "slow_down" });
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.0.40" }))).body).toMatchObject({ code: "authorization_pending" });
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.0.40" }))).body).toMatchObject({ code: "slow_down" });
 
     // Approving needs a signed-in person; the code alone does nothing.
     expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }))).status).toBe(401);
@@ -333,19 +340,19 @@ describe("device sign-in", () => {
     expect(lookup.body.request).toMatchObject({ deviceName: "Living room TV" });
     expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }, { identity: VIEWER }))).status).toBe(200);
 
-    const done = await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.1.40" }));
+    const done = await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.0.40" }));
     expect(done.status).toBe(200);
     expect(tv.get("notflix_session")).toBeTruthy();
     // One-time: the code is used up.
-    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { peer: "192.168.1.40" }))).body).toMatchObject({ code: "expired_token" });
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { peer: "192.168.0.40" }))).body).toMatchObject({ code: "expired_token" });
 
     // The TV talks to the server directly (LAN): no proxy identity, just its own session.
-    const me = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.1.40" });
+    const me = await call<{ user: Record<string, unknown> }>(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.0.40" });
     expect(me.body.user).toMatchObject({ id: ownerId, role: "user", auth: "device", identityVerified: true, canManageProfiles: false });
     // Viewer rules apply on the TV too.
-    const create = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "TV room", sourceQuality: "1080p" }, { jar: tv, peer: "192.168.1.40" }));
+    const create = await call<{ profile: Record<string, unknown> }>(routes.profiles.POST, "/api/user/profiles", POST({ action: "create", name: "TV room", sourceQuality: "1080p" }, { jar: tv, peer: "192.168.0.40" }));
     expect(create.body.profile).toMatchObject({ sourceQuality: "1080p" });
-    expect((await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "delete", profileId: profileNamed("TV room").id }, { jar: tv, peer: "192.168.1.40" }))).body).toMatchObject({ code: "admin_only" });
+    expect((await call(routes.profiles.POST, "/api/user/profiles", POST({ action: "delete", profileId: profileNamed("TV room").id }, { jar: tv, peer: "192.168.0.40" }))).body).toMatchObject({ code: "admin_only" });
 
     // An administrator sees the device and can remove it; the TV is signed out.
     const list = await call<{ devices: Array<{ id: string; deviceName: string; approvedBy: string }> }>(routes.devices.GET, "/api/auth/devices", { identity: ADMIN });
@@ -353,7 +360,7 @@ describe("device sign-in", () => {
     expect(device).toMatchObject({ approvedBy: "sam" });
     expect((await call(routes.devices.GET, "/api/auth/devices", { identity: VIEWER })).status).toBe(403);
     expect((await call(routes.devices.DELETE, `/api/auth/devices?id=${device.id}`, { method: "DELETE", identity: ADMIN })).status).toBe(200);
-    expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.1.40" })).status).toBe(401);
+    expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.0.40" })).status).toBe(401);
   });
 
   it("does nothing when the person declines, and a device that signs out gives up its access", async () => {
@@ -473,10 +480,10 @@ describe("authentik as the only sign-in, and an authentik owner", () => {
   it("an app the owner links gets administrator rights, never the owner's", async () => {
     enableAuthentik({ ownerUsers: ["owner@example.test"] });
     const tv: Jar = new Map();
-    const code = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Den TV", platform: "android-tv" }, { peer: "192.168.1.41" }))).body;
+    const code = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Den TV", platform: "android-tv" }, { peer: "192.168.0.41" }))).body;
     expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: code.userCode, approve: true }, { identity: OWNER }))).status).toBe(200);
-    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.1.41" }))).status).toBe(200);
-    expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.1.41" })).body).toMatchObject({ user: { role: "admin", auth: "device" } });
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "192.168.0.41" }))).status).toBe(200);
+    expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "192.168.0.41" })).body).toMatchObject({ user: { role: "admin", auth: "device" } });
   });
 
   it("with Notflix's own sign-in off: no password form, sign-in, sign-up or password session; authentik and linked apps work", async () => {
@@ -491,9 +498,9 @@ describe("authentik as the only sign-in, and an authentik owner", () => {
     expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: code.deviceCode }, { jar: tv, peer: "100.64.0.7" }))).status).toBe(200);
     // And one approved with a Notflix password session.
     const pwTv: Jar = new Map();
-    const pwCode = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Old TV", platform: "android-tv" }, { peer: "192.168.1.42" }))).body;
+    const pwCode = (await call<{ deviceCode: string; userCode: string }>(routes.start.POST, "/api/auth/device/start", POST({ deviceName: "Old TV", platform: "android-tv" }, { peer: "192.168.0.42" }))).body;
     expect((await call(routes.approve.POST, "/api/auth/device/approve", POST({ code: pwCode.userCode, approve: true }, { jar: ownerJar }))).status).toBe(200);
-    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: pwCode.deviceCode }, { jar: pwTv, peer: "192.168.1.42" }))).status).toBe(200);
+    expect((await call(routes.token.POST, "/api/auth/device/token", POST({ deviceCode: pwCode.deviceCode }, { jar: pwTv, peer: "192.168.0.42" }))).status).toBe(200);
 
     passwordOff(true);
     try {
@@ -505,7 +512,7 @@ describe("authentik as the only sign-in, and an authentik owner", () => {
       expect((await call(password.POST, "/api/auth/password", POST({ current: "owner-password-1", next: "another-password-2" }, { jar: ownerJar }))).status).toBe(403);
       // The existing password cookie and the password-approved app no longer sign anyone in.
       expect((await call(routes.me.GET, "/api/auth/me", { jar: new Map(ownerJar) })).status).toBe(401);
-      expect((await call(routes.me.GET, "/api/auth/me", { jar: pwTv, peer: "192.168.1.42" })).status).toBe(401);
+      expect((await call(routes.me.GET, "/api/auth/me", { jar: pwTv, peer: "192.168.0.42" })).status).toBe(401);
       const pageReq = request("/profiles", { jar: new Map(ownerJar) });
       expect((await proxy(pageReq)).headers.get("location")).toContain("/?next=%2Fprofiles");
       expect((await proxy(request("/signup"))).headers.get("location")).toBe("http://localhost:8420/");
@@ -514,7 +521,7 @@ describe("authentik as the only sign-in, and an authentik owner", () => {
       expect((await call(routes.me.GET, "/api/auth/me", { identity: VIEWER })).status).toBe(200);
       expect((await call(routes.me.GET, "/api/auth/me", { jar: tv, peer: "100.64.0.7" })).body).toMatchObject({ user: { auth: "device", identityVerified: true } });
       // Without authentik in front (LAN / VPN address) there is still no way in without an identity.
-      expect((await call(routes.me.GET, "/api/auth/me", { peer: "192.168.1.50", extraHeaders: { "x-authentik-username": "alex" } })).status).toBe(401);
+      expect((await call(routes.me.GET, "/api/auth/me", { peer: "192.168.0.50", extraHeaders: { "x-authentik-username": "alex" } })).status).toBe(401);
     } finally {
       passwordOff(false);
     }

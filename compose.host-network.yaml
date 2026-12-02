@@ -1,0 +1,11 @@
+# Linux only: share the host's network so Notflix can announce itself on the LAN (mDNS), and apps
+# find it under "Search for servers". Use it together with compose.yaml:
+#   docker compose -f compose.yaml -f compose.host-network.yaml up -d
+# The server then listens on port 8420 of the host directly (no port mapping). Docker Desktop on
+# Windows and macOS cannot pass mDNS to your network: use the default setup and type the address.
+services:
+  notflix:
+    network_mode: host
+    ports: !reset []
+    environment:
+      NOTFLIX_ADVERTISE: "1"
