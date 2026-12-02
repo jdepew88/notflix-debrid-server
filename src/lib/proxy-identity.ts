@@ -3,10 +3,11 @@
  *
  * authentik's forward auth adds X-authentik-* headers to every request it lets through, including
  * X-authentik-jwt: a JWT authentik signs for the proxy provider. It is signed with the provider's
- * signing certificate when one is set (RS256/ES256, public keys at the provider's JWKS address), and
- * otherwise with the provider's client secret (HS256). Notflix accepts an identity only when ALL hold:
+ * client secret (HS256; authentik proxy providers always sign this way), or, for providers with a
+ * signing certificate, RS256/ES256 (public keys at the provider's JWKS address).
+ * Notflix accepts an identity only when ALL hold:
  *   1. authentik sign-in is enabled in server.json (`authentik.enabled`) with a way to check signatures:
- *      `authentik.jwksUrl` (recommended: no secret is copied anywhere) and/or the client secret in the
+ *      `authentik.jwksUrl` (only for providers that sign with a certificate) and/or the client secret in the
  *      encrypted secrets store (authentikJwtSecret);
  *   2. the TCP peer (x-notflix-peer, set by server.mjs from the socket; clients cannot set it) is one
  *      of `authentik.trustedProxies` (loopback by default: Docker Desktop's host.docker.internal);

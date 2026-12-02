@@ -15,10 +15,11 @@ authentik's forward auth adds `X-authentik-*` headers to each request it lets th
 when **all** of these hold (see `src/lib/proxy-identity.ts`):
 
 1. `authentik.enabled` is true, and Notflix has a way to check signatures:
-   - **recommended:** the provider has a signing certificate, and `authentik.jwksUrl` points at the
-     provider's JWKS address. Nothing secret is copied anywhere. Signatures are RS256 or ES256.
-   - or the provider's client secret is stored in Notflix's encrypted secrets (`authentik secret`).
-     Signatures are HS256.
+   - the provider's client secret is stored in Notflix's encrypted secrets (`authentik secret`).
+     Signatures are HS256. authentik's proxy providers always sign this way: they have no signing key
+     setting, and their JWKS address publishes no keys.
+   - or, for a provider that signs with a certificate (RS256 or ES256), `authentik.jwksUrl` points at
+     its JWKS address.
 2. The TCP connection comes from one of `authentik.trustedProxies`. The default is loopback, which is
    how Docker Desktop's `host.docker.internal` reaches a server on the host. `server.mjs` records the
    address from the socket, and clients cannot set it.
@@ -56,8 +57,7 @@ All of these checks run on the server, for every route.
 ## Setting it up
 
 1. In authentik, open the Notflix **proxy provider** (forward auth, single application).
-   - Recommended: set **Signing Key** to a certificate, such as authentik's self-signed one. Its public
-     key is then published at `http://<authentik>/application/o/<application slug>/jwks/`.
+   - Leave **Certificate** as it is. It is the outpost's TLS certificate, not a JWT signing key.
    - Make sure the people who should use Notflix are bound to the application.
    - Pick the group whose members should be Notflix administrators.
 2. On the Notflix server:
@@ -65,17 +65,22 @@ All of these checks run on the server, for every route.
    ```powershell
    node scripts\notflix-cli.mjs authentik enable `
      --public-url https://notflix.example.com `
-     --jwks-url http://127.0.0.1:9000/application/o/notflix/jwks/ `
      --admin-group "Notflix admins"
+   ```
+
+   Then store the provider's client secret. It is read from stdin, stored encrypted and never shown
+   again. authentik shows a proxy provider's client secret neither in the admin interface nor in its
+   admin API, so an administrator of the authentik server reads it with authentik's shell and pipes it
+   straight in. Nothing appears on screen or in the command history. Use your own container name and
+   application slug:
+
+   ```powershell
+   (docker exec authentik-server ak shell -c "print(ProxyProvider.objects.get(application__slug='notflix').client_secret)" 2>$null | Select-Object -Last 1) | node scripts\notflix-cli.mjs authentik secret
    node scripts\notflix-cli.mjs authentik status
    ```
 
-   Without a signing certificate, store the provider's client secret instead. Paste it on stdin; it is
-   never shown again:
-
-   ```powershell
-   Get-Clipboard | node scripts\notflix-cli.mjs authentik secret
-   ```
+   `ak shell` prints a few banner lines first; `Select-Object -Last 1` keeps only the secret. If the
+   provider's client secret is ever changed, run the same line again.
 
    The settings are read for each request, so no restart is needed.
    `node scripts\notflix-cli.mjs authentik check` shows whether a signature key is available (the

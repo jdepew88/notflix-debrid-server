@@ -320,7 +320,7 @@ async function authentik([sub, action, who]) {
       const secret = readSecrets(dataDir).authentikJwtSecret ?? "";
       console.log(`authentik sign-in enabled for ${cfg.authentik.publicUrl}.`);
       if (!cfg.authentik.adminGroups.length && !cfg.authentik.adminUsers.length) console.log("No authentik administrators are set: everyone signed in through authentik is a viewer.");
-      if (!cfg.authentik.jwksUrl && secret.length < 16) console.log("Next: give --jwks-url (provider with a signing certificate), or store the provider's client secret with `authentik secret` (stdin). Until then nobody is signed in through authentik.");
+      if (!cfg.authentik.jwksUrl && secret.length < 16) console.log("Next: store the provider's client secret with `authentik secret` (stdin; see docs/AUTHENTIK.md). Until then nobody is signed in through authentik.");
       break;
     }
     case "secret": {
@@ -357,7 +357,7 @@ async function authentik([sub, action, who]) {
           const res = await fetch(a.jwksUrl, { signal: AbortSignal.timeout(5000) });
           const keys = res.ok ? ((await res.json()).keys ?? []) : [];
           console.log(`jwks             ${res.status} · ${keys.length} key(s)${keys.length ? ` (${[...new Set(keys.map((k) => k.alg ?? k.kty))].join(", ")})` : ""}`);
-          if (!keys.length) console.log("                 The provider publishes no keys: give it a signing certificate in authentik, or store its client secret.");
+          if (!keys.length) console.log("                 The provider publishes no keys (authentik proxy providers never do): store its client secret instead.");
         } catch (e) {
           console.log(`jwks             unreachable (${e.message})`);
         }
