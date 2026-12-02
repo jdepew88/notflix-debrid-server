@@ -31,7 +31,7 @@ COPY --from=web /app/src ./src
 COPY --from=web /app/scripts ./scripts
 COPY --from=engine /out ./engine
 COPY docker/entrypoint.sh /usr/local/bin/notflix-entrypoint
-RUN chmod 755 /usr/local/bin/notflix-entrypoint && mkdir -p /data
+RUN sed -i 's/\r$//' /usr/local/bin/notflix-entrypoint && chmod 755 /usr/local/bin/notflix-entrypoint && mkdir -p /data
 
 # Settings, accounts, profiles, credentials and the video cache all live in /data (a volume).
 ENV NODE_ENV=production NOTFLIX_DATA_DIR=/data NEXT_TELEMETRY_DISABLED=1
