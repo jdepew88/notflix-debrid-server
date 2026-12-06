@@ -100,6 +100,8 @@ the wizard step by step: [docs/ONBOARDING.md](docs/ONBOARDING.md).
 | [ONBOARDING.md](docs/ONBOARDING.md) | Every setup step explained |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | Data folder layout, settings files, ports, cache, environment overrides |
 | [NOTIFICATIONS.md](docs/NOTIFICATIONS.md) | The bell: new episodes and seasons, releases, trending, recommendations; browser notifications, HTTPS, troubleshooting |
+| [REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) | Using Notflix away from home over HTTPS (port 4469): certificates (Let's Encrypt DNS-01, your own files), DNS, pfSense port forwarding, Windows Firewall, testing, security |
+| [FRESH-INSTALL.md](docs/FRESH-INSTALL.md) | Clean-install runbook for a new Windows computer, from public release artifacts to remote apps |
 | [LAN-DISCOVERY.md](docs/LAN-DISCOVERY.md) | How TVs find the server automatically (mDNS/DNS-SD); firewall and router requirements |
 | [HARDWARE-ACCELERATION.md](docs/HARDWARE-ACCELERATION.md) | GPU support, how it is tested, fallbacks |
 | [SECURITY.md](docs/SECURITY.md) | Credentials, accounts, network exposure, threat model |

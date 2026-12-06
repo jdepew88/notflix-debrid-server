@@ -62,8 +62,11 @@ Settings → Accounts.
 | default | `127.0.0.1:8420` | this computer only (also enforced per request) |
 | LAN access on | `0.0.0.0:8420` | devices that can reach this PC — normally your local network |
 | media engine | `127.0.0.1:8421` always (a non-loopback `bindAddress` / `MEDIA_ENGINE_BIND` is refused at start) | the web server only, with a shared key |
+| remote access on | `0.0.0.0:4469` (configurable), Caddy, HTTPS only | anyone who can reach that port, i.e. the internet once your router forwards it |
 
-Notflix **never** opens ports on your router (no UPnP) and never configures internet exposure.
+Notflix **never** opens ports on your router (no UPnP) and never changes your firewall, router or
+public DNS. Remote access (below) starts a listener on this computer; making it reachable from the
+internet is a step you take on your router.
 
 With LAN access on, Notflix announces itself on the local network (mDNS/DNS-SD, `_notflix._tcp`)
 so TV apps can find it. The announcement and the public `GET /api/health` contain only the name
@@ -78,9 +81,51 @@ The traffic between browsers and Notflix is plain HTTP unless you put an HTTPS r
 front. On a home network that is common practice; on any network you do not trust it is not —
 passwords and session cookies could be observed.
 
-### Exposing Notflix to the internet (your decision)
+### Remote access (built-in HTTPS listener)
 
-If you do, put it behind a reverse proxy that terminates TLS (Caddy, nginx, Traefik, a tunnel
+Settings → Remote Access runs a managed Caddy proxy in front of the web app; see
+[REMOTE-ACCESS.md](REMOTE-ACCESS.md). Treat it as an internet-facing service: a non-standard port
+like 4469 is found by scanners within hours and protects nothing by itself. What Notflix enforces:
+
+- **TLS only, real certificates.** Let's Encrypt (DNS-01 through Cloudflare) or certificate files
+  you provide. Clients never skip certificate checks and never fall back to HTTP. Session cookies
+  are `Secure`; HSTS is sent when the certificate is trusted.
+- **Only the web app is reachable.** Caddy forwards to the web app alone; the media engine, its key
+  and the data folder are never served. Caddy's admin API is off.
+- **Trustworthy client identity.** The proxy authenticates itself to the web server with a random
+  per-start key; the client address is the one Caddy saw on the connection. Client-supplied
+  `X-Forwarded-*`, `CF-*` and `X-authentik-*` headers are discarded (authentik's trusted-proxy check
+  can therefore never be satisfied through the remote listener). A request that imitates the proxy
+  is refused, never treated as local. Without remote access or a declared reverse proxy, forwarding
+  headers are now stripped from every request.
+- **No setup or administration from outside.** First-run setup is never offered remotely; changing
+  server settings, credentials and accounts is refused remotely unless the owner allows it.
+- **Rate limits per real client** on sign-in, setup and administration, in addition to per-account
+  sign-in limits. Media and browsing are not throttled.
+- **Secrets stay out of files clients can reach.** The Cloudflare token is encrypted in the
+  credential store and passed to Caddy through its environment; certificates and keys live in
+  `<data>proxystorage` (owner-only ACL). None of them is in the repository or the apps.
+- **The Caddy program is verified**: the official release by its published SHA-512; the Cloudflare
+  build by version, module and a fingerprint recorded at install (checked before every start).
+
+Residual risks (your responsibility):
+
+- Anyone who learns or guesses an account password can stream through your Real-Debrid account.
+  Use strong, unique passwords, keep sign-up closed, remove accounts you no longer need.
+- `/api/health` and the sign-in page are public by design (apps need them); they reveal that a
+  Notflix server runs here, its name and API version.
+- Vulnerabilities in Notflix, Next.js, Node.js or Caddy are reachable from the internet while the
+  port is forwarded. Keep them updated; turn remote access off when you don't need it.
+- Denial of service: a home connection can be saturated by anyone; the rate limits don't change that.
+- The Cloudflare token can edit DNS records in its zone. Limit it to one zone and to DNS edit.
+- The Caddy build with the Cloudflare module comes from Caddy's build service without a published
+  checksum (see REMOTE-ACCESS.md for building it yourself).
+- Plain-HTTP LAN access (if also on) is still unencrypted on your home network.
+- The Windows account running Notflix can read every credential; protect it.
+
+### Exposing Notflix through your own reverse proxy (your decision)
+
+If you prefer your own proxy, put it behind a reverse proxy that terminates TLS (Caddy, nginx, Traefik, a tunnel
 service), turn on **Behind a reverse proxy** and set the public `https://` address so cookies are
 marked `Secure` and client addresses are taken from `X-Forwarded-For`. Keep sign-up closed, use
 strong passwords, keep the media engine port private, and remember that anyone with an account can

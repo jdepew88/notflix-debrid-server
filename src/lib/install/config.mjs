@@ -4,6 +4,7 @@ import path from "node:path";
 import { installPaths } from "./paths.mjs";
 import { readJson, writeJsonAtomic } from "./store.mjs";
 import { cleanServerName } from "./identity.mjs";
+import { defaultRemoteAccess, normalizeRemoteAccess } from "./remote-access.mjs";
 
 export const DEFAULT_WEB_PORT = 8420;
 export const DEFAULT_ENGINE_PORT = 8421;
@@ -26,6 +27,8 @@ export const SETUP_STEPS = /** @type {const} */ (["server", "owner", "metadata",
  * @property {{ provider: "real-debrid", validatedAt: string | null, account: string | null, sources: { torrentio: boolean, peerflix: boolean, custom: boolean } }} debrid
  * @property {{ checkedAt: string | null }} hardware
  * @property {AuthentikConfig} authentik
+ * @property {import("./remote-access.mjs").RemoteAccessConfig} remoteAccess  HTTPS listener for remote
+ *   clients through the managed Caddy proxy (docs/REMOTE-ACCESS.md); off by default
  */
 
 /**
@@ -73,6 +76,7 @@ export function defaultServerConfig(dataDir) {
     debrid: { provider: "real-debrid", validatedAt: null, account: null, sources: { torrentio: true, peerflix: false, custom: false } },
     hardware: { checkedAt: null },
     authentik: { enabled: false, publicUrl: "", trustedProxies: ["127.0.0.1/32", "::1/128"], issuer: "", audience: "", jwksUrl: "", accountId: "", adminGroups: [], adminUsers: [], ownerUsers: [], viewerGroups: [] },
+    remoteAccess: defaultRemoteAccess(),
   };
 }
 
@@ -165,6 +169,7 @@ export function normalizeServerConfig(raw, dataDir) {
     },
     hardware: { checkedAt: iso(r.hardware?.checkedAt) },
     authentik: normalizeAuthentik(r.authentik, d.authentik),
+    remoteAccess: normalizeRemoteAccess(r.remoteAccess),
   };
 }
 

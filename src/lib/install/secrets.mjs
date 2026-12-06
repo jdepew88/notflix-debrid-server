@@ -23,6 +23,8 @@ import { KeyUnavailableError, defaultProtection, protectionLabel, rememberKey, u
  * @property {string} vapidPrivateKey  Web Push (VAPID) private key, base64url; never leaves the server
  * @property {string} authentikJwtSecret  the authentik proxy provider's client secret: verifies the HS256
  *   X-authentik-jwt identity header that authentik's forward auth adds (see src/lib/proxy-identity.ts)
+ * @property {string} cloudflareApiToken  Cloudflare API token (Zone → DNS → Edit) the managed HTTPS proxy uses
+ *   for DNS-01 certificates (remote access); handed to Caddy through its environment only
  */
 
 /**
@@ -34,7 +36,7 @@ import { KeyUnavailableError, defaultProtection, protectionLabel, rememberKey, u
  */
 
 const FORMAT = "notflix-secrets/2";
-const SECRET_KEYS = /** @type {const} */ (["sessionSecret", "tmdbApiKey", "realDebridToken", "customSourceUrl", "vapidPublicKey", "vapidPrivateKey", "authentikJwtSecret"]);
+const SECRET_KEYS = /** @type {const} */ (["sessionSecret", "tmdbApiKey", "realDebridToken", "customSourceUrl", "vapidPublicKey", "vapidPrivateKey", "authentikJwtSecret", "cloudflareApiToken"]);
 
 /** @returns {string} */
 export function randomSecret(bytes = 36) {

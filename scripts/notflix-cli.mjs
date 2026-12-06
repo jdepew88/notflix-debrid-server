@@ -30,6 +30,13 @@
 //   node scripts/notflix-cli.mjs authentik check             is a signature key available? (JWKS keys, stored secret)
 //   node scripts/notflix-cli.mjs profiles list [<username>]  profiles and their playback quality
 //   node scripts/notflix-cli.mjs profiles set-quality <username> <profile> 720p|1080p|4k|4k-unlimited
+//   node scripts/notflix-cli.mjs remote status [--json]      remote access (HTTPS listener) settings and state, no secrets
+//   node scripts/notflix-cli.mjs remote enable --host <name|ip> [--port 4469] [--cert dns-cloudflare|files|internal]
+//                                [--cert-file <pem>] [--key-file <pem>] [--email <addr>] [--staging]
+//   node scripts/notflix-cli.mjs remote disable
+//   node scripts/notflix-cli.mjs remote cloudflare-token     store the Cloudflare API token, read from stdin ("" removes it)
+//   node scripts/notflix-cli.mjs proxy install [--cloudflare]   download and verify Caddy (Windows) into <data>\proxy\bin
+//   node scripts/notflix-cli.mjs proxy verify [--json]       check the Caddy program Notflix would run
 //
 // The data directory is NOTFLIX_DATA_DIR, else the folder this installation used last (remembered in
 // .notflix-data-dir by the launcher and move-data), else the OS default (%ProgramData%\NotflixDebrid
@@ -45,6 +52,8 @@ import { InstallUnavailableError, initializeInstall, readSetupCode } from "../sr
 import { readSecrets, rotateSecretsKey, secretsStatus, updateSecrets } from "../src/lib/install/secrets.mjs";
 import { readJson, restrictToOwner, withFileLock, writeFileAtomic, writeJsonAtomic } from "../src/lib/install/store.mjs";
 import { MAX_SERVER_NAME, cleanServerName, instanceId, serverName } from "../src/lib/install/identity.mjs";
+import { CERT_MODES, normalizeRemoteAccess, parseRemoteHost, remotePlan, remoteUrl } from "../src/lib/install/remote-access.mjs";
+import { inspectCaddy, installCaddy, proxyPaths } from "../src/lib/install/proxy-supervisor.mjs";
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -84,6 +93,12 @@ function alive(pid) {
 function serverRunning() {
   const status = readJson(p.listenStatusFile, null);
   return Boolean(status?.pid) && alive(status.pid);
+}
+
+/** What server.mjs reports about the HTTPS proxy; null unless that server is running. */
+function proxyStatus() {
+  const status = readJson(proxyPaths(dataDir).statusFile, null);
+  return status?.supervisorPid && alive(status.supervisorPid) ? status : null;
 }
 
 /** What server.mjs reports about its LAN advertisement; null unless that server is running. */
@@ -406,6 +421,97 @@ function profiles([sub, accountName, profileName, preset]) {
   }
 }
 
+// --- Remote access (HTTPS listener through the managed Caddy proxy) ---------------------------------
+async function remote([sub]) {
+  switch (sub) {
+    case "status":
+    case undefined: {
+      const cfg = readServerConfig(dataDir);
+      const ra = cfg.remoteAccess;
+      const plan = remotePlan(ra, { webPort: cfg.server.port, enginePort: readEngineConfig(dataDir).port, cloudflareToken: Boolean(readSecrets(dataDir).cloudflareApiToken), fileExists: (f) => fs.existsSync(f) });
+      const out = { ...ra, url: remoteUrl(ra), cloudflareToken: Boolean(readSecrets(dataDir).cloudflareApiToken), problems: plan.problems, warnings: plan.warnings, proxy: proxyStatus() };
+      if (json) console.log(JSON.stringify(out));
+      else {
+        console.log(`Remote access: ${ra.enabled ? "on" : "off"}${out.url ? ` (${out.url})` : ""}`);
+        console.log(`Certificate:   ${ra.certMode}${ra.certMode === "dns-cloudflare" ? ` (Cloudflare token ${out.cloudflareToken ? "saved" : "missing"})` : ""}`);
+        console.log(`Proxy:         ${out.proxy ? `${out.proxy.state}${out.proxy.message ? ` - ${out.proxy.message}` : ""}` : "not running (Notflix is stopped or remote access is off)"}`);
+        for (const pr of plan.problems) console.log(`problem: ${pr}`);
+        for (const w of plan.warnings) console.log(`note: ${w}`);
+      }
+      return;
+    }
+    case "enable": {
+      const host = parseRemoteHost(flag("--host") ?? readServerConfig(dataDir).remoteAccess.host);
+      if (!host) fail("give the DNS name or IP address clients will use: remote enable --host notflix.example.com");
+      const portArg = flag("--port");
+      const cert = flag("--cert");
+      if (cert && !CERT_MODES.includes(cert)) fail(`--cert must be one of ${CERT_MODES.join(", ")}`);
+      const certFile = flag("--cert-file");
+      const keyFile = flag("--key-file");
+      const email = flag("--email");
+      const staging = args.includes("--staging");
+      const next = updateServerConfig(dataDir, (c) => {
+        const ra = c.remoteAccess;
+        c.remoteAccess = normalizeRemoteAccess({
+          ...ra,
+          enabled: true,
+          host: host.host,
+          port: portArg ? Number(portArg) : ra.port,
+          certMode: cert ?? ra.certMode,
+          certFile: certFile ?? ra.certFile,
+          keyFile: keyFile ?? ra.keyFile,
+          acmeEmail: email ?? ra.acmeEmail,
+          acmeStaging: staging || ra.acmeStaging,
+        });
+      });
+      const plan = remotePlan(next.remoteAccess, { webPort: next.server.port, enginePort: readEngineConfig(dataDir).port, cloudflareToken: Boolean(readSecrets(dataDir).cloudflareApiToken), fileExists: (f) => fs.existsSync(f) });
+      console.log(`Remote access on: ${remoteUrl(next.remoteAccess)} (certificate: ${next.remoteAccess.certMode}). A running Notflix applies it within a few seconds.`);
+      for (const pr of plan.problems) console.log(`problem: ${pr}`);
+      for (const w of plan.warnings) console.log(`note: ${w}`);
+      return;
+    }
+    case "disable":
+      updateServerConfig(dataDir, (c) => {
+        c.remoteAccess.enabled = false;
+      });
+      console.log("Remote access off. A running Notflix stops its HTTPS proxy within a few seconds.");
+      return;
+    case "cloudflare-token": {
+      const token = (await readStdin()).trim();
+      if (token && !/^[A-Za-z0-9_-]{20,200}$/.test(token)) fail("that doesn't look like a Cloudflare API token");
+      updateSecrets(dataDir, { cloudflareApiToken: token });
+      console.log(token ? "Cloudflare API token saved (encrypted). Settings → Remote Access checks it against your zone when you save." : "Cloudflare API token removed.");
+      return;
+    }
+    default:
+      fail("usage: remote status|enable|disable|cloudflare-token");
+  }
+}
+
+async function proxy([sub]) {
+  switch (sub) {
+    case "install": {
+      const flavor = args.includes("--cloudflare") ? "cloudflare" : "standard";
+      try {
+        const info = await installCaddy(dataDir, { flavor, log: (m) => console.log(m) });
+        if (info.error) fail(info.error);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+    case "verify": {
+      const info = await inspectCaddy(dataDir, readServerConfig(dataDir).remoteAccess);
+      if (json) console.log(JSON.stringify(info));
+      else console.log(info.error ? `problem: ${info.error}` : `Caddy ${info.version} at ${info.path}${info.cloudflare ? " (Cloudflare DNS module)" : ""}, SHA-256 ${info.sha256}`);
+      if (info.error) process.exit(1);
+      return;
+    }
+    default:
+      fail("usage: proxy install [--cloudflare] | proxy verify");
+  }
+}
+
 // --- Commands ------------------------------------------------------------------------------------
 switch (command) {
   case "paths": {
@@ -454,6 +560,7 @@ switch (command) {
         // Read-only for a folder that cannot be opened: never create files in it.
         instanceId: dataDirProblem ? null : instanceId(dataDir),
         advertisement: advertisement(),
+        remote: { enabled: cfg.remoteAccess.enabled, url: remoteUrl(cfg.remoteAccess), port: cfg.remoteAccess.port, proxy: dataDirProblem ? null : proxyStatus() },
       })
     );
     break;
@@ -547,6 +654,12 @@ switch (command) {
   case "authentik":
     await authentik(rest);
     break;
+  case "remote":
+    await remote(rest);
+    break;
+  case "proxy":
+    await proxy(rest);
+    break;
   case "profiles":
     try {
       profiles(rest);
@@ -556,6 +669,6 @@ switch (command) {
     }
     break;
   default:
-    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 30).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 40).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
     process.exit(command ? 1 : 0);
 }

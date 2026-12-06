@@ -15,6 +15,9 @@
   shortcut  Put a "Start Notflix" shortcut for this installation on the Desktop.
   status    Processes, health, addresses, data folder, LAN discovery (checked live on the network).
   discover  List the Notflix servers announced on the local network (mDNS/DNS-SD).
+  proxy-install  Download and verify Caddy, the HTTPS proxy for remote access (-Cloudflare: the build
+            with the Cloudflare DNS module for automatic certificates). The web server runs it while
+            remote access is on (Settings > Remote Access) and stops it with itself.
 
   Running servers are recognised by their command line (this folder's server.mjs / engine DLL and
   --data-dir), so this works after the window that started them was closed; a PID file alone is
@@ -35,7 +38,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
-  [ValidateSet("setup", "start", "stop", "restart", "refresh", "redeploy", "shortcut", "status", "discover", "logs", "test", "move-data", "accounts")]
+  [ValidateSet("setup", "start", "stop", "restart", "refresh", "redeploy", "shortcut", "status", "discover", "logs", "test", "move-data", "accounts", "proxy-install")]
   [string]$Command = "status",
   # Use the Next.js development server (live reload) instead of the production build.
   [switch]$Dev,
@@ -56,6 +59,8 @@ param(
   [switch]$Browser,
   # test -Browser: reuse the TMDB/Real-Debrid credentials of this (onboarded) data folder.
   [string]$CredentialsFrom = "",
+  # proxy-install: the Caddy build with the Cloudflare DNS module.
+  [switch]$Cloudflare,
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$Rest
 )
@@ -170,6 +175,36 @@ function Get-NotflixProcesses {
     $f | Add-Member -NotePropertyName IsNotflix -NotePropertyValue $isNotflix
   }
   return $found
+}
+
+<#
+  The HTTPS proxies (Caddy) the web servers of a data folder started for remote access, recognised
+  by their command line: caddy.exe run --config <data>proxyCaddyfile. The web server owns and stops
+  its proxy; this finds one left behind (for example after the web server was ended in Task Manager).
+#>
+function Get-ProxyProcesses([string]$dataDir) {
+  try { $list = @(Get-CimInstance Win32_Process -Filter "Name='caddy.exe'" -ErrorAction Stop) } catch { return @() }
+  $want = Join-Path (Join-Path $dataDir "proxy") "Caddyfile"
+  $found = @()
+  foreach ($p in $list) {
+    if (-not $p.CommandLine) { continue }
+    $tokens = Split-CommandLine $p.CommandLine
+    $config = $null
+    for ($t = 0; $t -lt $tokens.Count - 1; $t++) { if ($tokens[$t] -eq "--config") { $config = $tokens[$t + 1] } }
+    if (-not $config -or -not (Test-SamePath $config $want)) { continue }
+    $started = if ($p.CreationDate -is [datetime]) { $p.CreationDate } else { [System.Management.ManagementDateTimeConverter]::ToDateTime($p.CreationDate) }
+    $found += [pscustomobject]@{ Id = [int]$p.ProcessId; Kind = "proxy"; Script = $config; DataDir = $dataDir; Started = $started; Mine = $true; IsNotflix = $true }
+  }
+  return $found
+}
+
+# Ends proxies of this data folder that outlived their web server (never another program's Caddy).
+function Stop-LeftoverProxy($loc) {
+  $left = @(Get-ProxyProcesses $loc.dataDir)
+  foreach ($p in $left) {
+    $again = Get-ProxyProcesses $loc.dataDir | Where-Object { $_.Id -eq $p.Id -and (Test-SameStart $_.Started $p.Started) }
+    if ($again) { & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null; Write-Ok "Stopped the HTTPS proxy left running (PID $($p.Id))" }
+  }
 }
 
 function Read-PidRecord($runDir, $kind) {
@@ -357,6 +392,19 @@ function Invoke-Setup {
   $i = Get-Install
   Write-Ok "Data folder: $($i.dataDir)"
   foreach ($w in $i.warnings) { Write-Warn2 $w }
+  # Remote access already on (an upgrade, or a data folder brought along): make sure its HTTPS proxy
+  # is present. The proxy lives in the data folder, so updating Notflix itself keeps it.
+  $remote = (Invoke-Cli @("remote", "status", "--json")) | ConvertFrom-Json
+  if ($remote.enabled -and -not $remote.caddyPath) {
+    $verify = & node $Cli proxy verify --json | ConvertFrom-Json
+    if ($verify.error -or ($remote.certMode -eq "dns-cloudflare" -and -not $verify.cloudflare)) {
+      Write-Step "Installing Caddy, the HTTPS proxy for remote access"
+      $cliArgs = @("proxy", "install")
+      if ($remote.certMode -eq "dns-cloudflare") { $cliArgs += "--cloudflare" }
+      & node $Cli @cliArgs
+      if ($LASTEXITCODE -ne 0) { Write-Warn2 "Caddy could not be installed; remote access stays unavailable until it is (Settings > Remote Access)." }
+    } else { Write-Ok "HTTPS proxy for remote access: Caddy $($verify.version)" }
+  }
   Write-Ok "Build complete. Next: double-click Start-Notflix.cmd"
 }
 
@@ -608,6 +656,8 @@ function Invoke-Stop {
   # Web server first (it uses the engine), then the engine.
   if (Stop-Component $loc "web" -Graceful) { $was = $true }
   if (Stop-Component $loc "engine" -Graceful) { $was = $true }
+  # The web server stops its HTTPS proxy itself; a forced stop can leave it behind.
+  Stop-LeftoverProxy $loc
   if ($All -and $others.Count -gt 0) {
     $ordered = @($others | Where-Object Kind -eq "web") + @($others | Where-Object Kind -eq "engine")
     $left = Stop-NotflixProcesses $ordered -Graceful
@@ -642,6 +692,7 @@ function Show-Status([switch]$Live) {
   elseif ($engineUp) { Write-Warn2 "Media engine  not running for this data folder; port $($s.enginePort) is answered by $(Get-PortUser $s.enginePort $nfx)" }
   else { Write-Warn2 "Media engine  not running" }
   Show-OtherInstances (Get-OtherInstances $state $nfx)
+  Show-RemoteAccess $s
   if ($s.allowLan) {
     $lan = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" }).IPAddress
     if ($lan) { Write-Host "  Other devices: $(($lan | ForEach-Object { "http://$($_):$($s.webPort)" }) -join '  ')" }
@@ -649,6 +700,24 @@ function Show-Status([switch]$Live) {
   # Only this installation's own web server reports and announces for this data folder.
   Show-Discovery $s ($webUp -and $state.web.Count -gt 0) -Live:$Live
   Write-Host "  Setup:        $(if ($s.setupComplete) { 'complete' } else { 'not finished - open /setup' })"
+}
+
+# Remote access: what the web server reports about its HTTPS proxy. A listener on this computer is
+# not proof that the router forwards the port; that is said explicitly.
+function Show-RemoteAccess($s) {
+  $r = $s.remote
+  if (-not $r -or -not $r.enabled) { Write-Host "  Remote access: off (Settings > Remote Access)"; return }
+  $p = $r.proxy
+  if (-not $p) { Write-Warn2 "Remote access  on ($($r.url)) but the HTTPS proxy is not running (Notflix stopped?)"; return }
+  switch ($p.state) {
+    "running" {
+      $cert = $p.listener.certificate
+      if ($cert -and $cert.trusted) { Write-Ok "Remote access  $($r.url) - listening on this computer, certificate trusted ($($cert.daysLeft) days left). Router forwarding is not checked from here." }
+      elseif ($cert) { Write-Warn2 "Remote access  $($r.url) - listening, but clients will refuse its certificate: $($cert.trustError)" }
+      else { Write-Ok "Remote access  $($r.url) - listening on this computer" }
+    }
+    default { Write-Warn2 "Remote access  $($r.url) - $($p.state)$(if ($p.message) { ": $($p.message)" })" }
+  }
 }
 
 # LAN discovery (mDNS/DNS-SD). server.mjs reports what it announces; -Live also asks the network,
@@ -771,6 +840,13 @@ try {
       Invoke-Cli @("move-data", "--to", $target)
     }
     "accounts" { & node $Cli accounts @Rest; exit $LASTEXITCODE }
+    "proxy-install" {
+      $cliArgs = @("proxy", "install")
+      if ($Cloudflare) { $cliArgs += "--cloudflare" }
+      & node $Cli @cliArgs
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      Write-Ok "Caddy installed. Turn remote access on in Settings > Remote Access (Notflix applies it without a restart)."
+    }
   }
 } catch {
   Write-Fail $_.Exception.Message

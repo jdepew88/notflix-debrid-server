@@ -9,6 +9,7 @@ import { NotificationSettingsPanel } from "@/components/settings/NotificationSet
 import { AccountPanel } from "@/components/settings/AccountPanel";
 import { AccountsAdminPanel } from "@/components/settings/AccountsAdminPanel";
 import { LinkedDevicesPanel } from "@/components/settings/LinkedDevicesPanel";
+import { RemoteAccessPanel } from "@/components/settings/RemoteAccessPanel";
 import { DebridPanel, HardwarePanel, MetadataPanel, ServerPanel, SummaryList, type InstallSummary } from "@/components/setup/ConfigPanels";
 import { Button, Notice, Toggle, api, fieldClass } from "@/components/setup/ui";
 import type { AppSettings } from "@/lib/types";
@@ -124,6 +125,7 @@ function SystemStatus() {
 const OWNER_SECTIONS = [
   { id: "system", label: "System" },
   { id: "server", label: "Server & storage" },
+  { id: "remote", label: "Remote Access" },
   { id: "metadata", label: "Metadata" },
   { id: "debrid", label: "Real-Debrid" },
   { id: "hardware", label: "Hardware" },
@@ -198,6 +200,15 @@ export default function SettingsPage() {
             <div id="server">
               <Card title="Server & storage" description="Network access, port and the disposable media cache.">
                 <ServerPanel mode="settings" />
+              </Card>
+            </div>
+            <div id="remote">
+              <Card
+                title="Remote Access"
+                description="Reach this server from outside your home network over HTTPS (default port 4469), without a VPN or tunnel service."
+                testId="remote-access-settings"
+              >
+                <RemoteAccessPanel />
               </Card>
             </div>
             <div id="metadata">

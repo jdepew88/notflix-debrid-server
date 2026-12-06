@@ -24,6 +24,8 @@ const SIGNED_MEDIA_PREFIXES = ["/api/playback/", "/api/proxy/stream"];
 
 /** Set by server.mjs from the TCP connection (any client-supplied value is overwritten). */
 const PEER_HEADER = "x-notflix-peer";
+/** Set by server.mjs on requests from the managed HTTPS proxy (src/lib/install/request-trust.mjs). */
+const VIA_HEADER = "x-notflix-via";
 
 /**
  * A session cookie that may sign someone in: any valid one, except password sessions where Notflix's
@@ -44,9 +46,11 @@ export async function proxy(request: NextRequest) {
   const cfg = serverConfig();
 
   // Defense in depth: without LAN access the server binds to loopback, but refuse remote peers
-  // here too in case it was started on another interface.
+  // here too in case it was started on another interface. Requests from the managed HTTPS proxy
+  // (marked by server.mjs, never by a client) are remote by design when remote access is on.
   const peer = request.headers.get(PEER_HEADER);
-  if (!cfg.server.allowLan && peer && !isLoopback(peer)) {
+  const viaRemoteProxy = request.headers.get(VIA_HEADER) === "remote-https" && cfg.remoteAccess.enabled;
+  if (!cfg.server.allowLan && peer && !isLoopback(peer) && !viaRemoteProxy) {
     return new NextResponse("This Notflix server only accepts connections from the computer it runs on.", { status: 403 });
   }
 

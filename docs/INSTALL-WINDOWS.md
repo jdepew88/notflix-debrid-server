@@ -152,6 +152,12 @@ Notflix TV app lists it automatically, with the right port, under the name set i
 TVs** (default: this computer's name). Turn it off with **Let TVs find this server automatically**.
 Details, firewall and router requirements: [LAN-DISCOVERY.md](LAN-DISCOVERY.md).
 
+### Using Notflix away from home
+
+Settings → Remote Access adds an HTTPS address such as `https://notflix.example.com:4469` for apps
+and browsers outside your network, without a VPN or tunnel service. You forward one port on your
+router; see [REMOTE-ACCESS.md](REMOTE-ACCESS.md) (certificates, DNS, pfSense, firewall, testing).
+
 ### Starting automatically
 
 To start Notflix when you sign in, put a shortcut to `Start-Notflix.cmd` in `shell:startup`

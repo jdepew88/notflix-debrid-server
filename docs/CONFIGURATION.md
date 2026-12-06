@@ -55,14 +55,16 @@ empty or new folder starts a new installation, and the launcher says so).
   config\engine.json      media engine: port, hardware choice/device, transcode limits, library roots
   config\playback.json    server-wide playback defaults (resolution, quality, languages, buffering)
   config\instance-id      random ID of this installation (public: /api/health and the LAN announcement)
-  secrets\secrets.json    session signing key, TMDB key, Real-Debrid token, custom addon URL, Web Push (VAPID) keys
+  secrets\secrets.json    session signing key, TMDB key, Real-Debrid token, custom addon URL, Web Push (VAPID) keys, Cloudflare API token (remote access)
   secrets\engine-secret   shared key between the web server and the media engine
   db\users.json           accounts (scrypt password hashes, roles)
   db\users\<id>.json      profiles, My List, progress, watch history, preferences per account
   db\avatars\<id>\        uploaded profile pictures (re-encoded WebP)
   db\notifications\       notifications per profile, background-check state, browser push subscriptions (NOTIFICATIONS.md)
-  logs\                   web.log, media-engine.log (+ .err.log)
-  run\                    PID files, listen-status.json, advertise-status.json, stop requests
+  logs\                   web.log, media-engine.log (+ .err.log), proxy.log + proxy-console.log (remote access)
+  run\                    PID files, listen-status.json, advertise-status.json, proxy-status.json, stop requests
+  proxy\                  remote access (REMOTE-ACCESS.md): bin\caddy.exe + caddy.json (verified binary),
+                          Caddyfile (generated, no secrets), storage\ (certificates and keys), home\
   cache\engine\           HLS segments per playback session (default cache location)
   setup-code.txt          only until the owner account exists
 ```
@@ -92,6 +94,7 @@ anything missing or malformed.
 | `accounts.allowSignup` | `false` | let people create their own accounts |
 | `debrid.sources` | Torrentio on | enabled release-search addons |
 | `setup.*`, `metadata.*`, `debrid.validatedAt` | | progress and validation markers |
+| `remoteAccess.*` | off | HTTPS listener for remote clients (port 4469, name, certificate mode…); see [REMOTE-ACCESS.md](REMOTE-ACCESS.md#settings-reference) |
 
 ## engine.json
 
@@ -127,6 +130,7 @@ here for the next start. A new cache folder takes effect after a restart.
 |---|---|---|
 | 8420 | `127.0.0.1` (or all interfaces with LAN access) | web app and API |
 | 8421 | `127.0.0.1` only | media engine (never expose it) |
+| 4469 | all interfaces (remote access on; configurable) | HTTPS listener (Caddy) → web app; the only port to forward on your router ([REMOTE-ACCESS.md](REMOTE-ACCESS.md)) |
 | UDP 5353 | multicast `224.0.0.251` (with LAN access) | mDNS: announces the web port as `_notflix._tcp` ([LAN-DISCOVERY.md](LAN-DISCOVERY.md)); the engine port is never announced |
 
 ## Environment overrides

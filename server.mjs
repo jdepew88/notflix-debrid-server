@@ -5,11 +5,14 @@
 //  - when the owner changes the port or LAN access, it moves to the new address by itself;
 //  - with LAN access on, it announces itself on the local network (mDNS/DNS-SD, _notflix._tcp) so
 //    TVs find it without an address; the announcement follows the port and ends when it stops;
+//  - with remote access on, it runs the managed HTTPS proxy (Caddy) in front of itself and tells
+//    its requests apart from local ones with a per-launch key (src/lib/install/request-trust.mjs);
 //  - it stops cleanly when the launcher asks (run/web.stop) or on Ctrl+C.
 //
 // Usage: node server.mjs [--dev] [--data-dir <folder>]      (the launcher scripts/notflix.ps1 runs this)
 // The launcher always passes --data-dir: it is also how it recognises which installation a running
 // server belongs to (the process command line), long after the window that started it has closed.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -17,7 +20,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import next from "next";
 import { installPaths, recoveryMessage, resolveDataDir } from "./src/lib/install/paths.mjs";
-import { bindAddressFor, ensureEngineLibraryRoot, readServerConfig } from "./src/lib/install/config.mjs";
+import { bindAddressFor, ensureEngineLibraryRoot, readEngineConfig, readServerConfig } from "./src/lib/install/config.mjs";
+import { readSecrets } from "./src/lib/install/secrets.mjs";
+import { applyRequestTrust, createRemoteLimiter } from "./src/lib/install/request-trust.mjs";
+import { createProxySupervisor } from "./src/lib/install/proxy-supervisor.mjs";
 import { InstallUnavailableError, initializeInstall } from "./src/lib/install/init.mjs";
 import { writeJsonAtomic } from "./src/lib/install/store.mjs";
 import { instanceId, serverName } from "./src/lib/install/identity.mjs";
@@ -60,11 +66,27 @@ try {
 for (const w of init.warnings) log("warning:", w);
 log(`Data directory: ${dataDir} (${source})`);
 
-const PEER_HEADER = "x-notflix-peer";
-const isLoopback = (a = "") => a === "::1" || a.replace(/^::ffff:/i, "").startsWith("127.");
-
-/** Cached so the per-request check never touches the disk; refreshed when the config changes. */
-let allowLan = readServerConfig(dataDir).server.allowLan;
+/**
+ * What the per-request check needs, cached so it never touches the disk; refreshed when the config
+ * changes. proxyKey is new on every start and known only to this process and the Caddy it runs.
+ * @type {import("./src/lib/install/request-trust.mjs").TrustState}
+ */
+const trust = {
+  allowLan: false,
+  reverseProxy: false,
+  remoteEnabled: false,
+  allowRemoteAdmin: false,
+  proxyKey: crypto.randomBytes(32).toString("base64url"),
+  listenHost: "",
+  limiter: createRemoteLimiter(),
+};
+function refreshTrust(cfg = readServerConfig(dataDir)) {
+  trust.allowLan = cfg.server.allowLan;
+  trust.reverseProxy = cfg.server.reverseProxy;
+  trust.remoteEnabled = cfg.remoteAccess.enabled;
+  trust.allowRemoteAdmin = cfg.remoteAccess.allowRemoteAdmin;
+}
+refreshTrust();
 
 const app = next({ dev, dir: appRoot });
 const handle = app.getRequestHandler();
@@ -72,13 +94,11 @@ await app.prepare();
 
 /** @param {http.IncomingMessage} req @param {http.ServerResponse} res */
 function onRequest(req, res) {
-  // Clients cannot choose their own address: drop any supplied header and set the socket's.
-  delete req.headers[PEER_HEADER];
-  const peer = req.socket.remoteAddress ?? "";
-  req.headers[PEER_HEADER] = peer;
-  if (!allowLan && !isLoopback(peer)) {
-    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("This Notflix server only accepts connections from the computer it runs on.");
+  // Clients cannot choose their own address or scheme: request-trust.mjs decides what is believed.
+  const verdict = applyRequestTrust(req, req.socket.remoteAddress ?? "", trust);
+  if (!verdict.ok) {
+    res.writeHead(verdict.status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(verdict.message);
     return;
   }
   handle(req, res);
@@ -121,7 +141,7 @@ function describe(host, port) {
 
 async function applyListenConfig(initial = false) {
   const cfg = readServerConfig(dataDir);
-  allowLan = cfg.server.allowLan;
+  refreshTrust(cfg);
   const host = bindAddressFor(cfg);
   const port = cfg.server.port;
   if (current && current.host === host && current.port === port) return;
@@ -129,6 +149,7 @@ async function applyListenConfig(initial = false) {
     const server = await listen(host, port);
     const previous = current;
     current = { server, host, port };
+    trust.listenHost = host === "0.0.0.0" || host === "::" ? "" : host;
     writeStatus(null);
     log(`Listening on ${host}:${port} — open ${describe(host, port)}${cfg.server.allowLan ? " (other devices on your network may connect)" : " (this computer only)"}`);
     if (previous) {
@@ -180,6 +201,23 @@ function updateAdvertisement() {
 }
 updateAdvertisement();
 
+// Remote access: the managed HTTPS proxy runs while it is enabled and configured. Problems (no
+// Caddy yet, port taken, certificate not issued) are reported in run/proxy-status.json and in
+// Settings → Remote Access; local use never depends on it.
+const proxy = createProxySupervisor({
+  dataDir,
+  log,
+  readConfig: () => readServerConfig(dataDir),
+  readSecrets: () => readSecrets(dataDir),
+  enginePort: () => readEngineConfig(dataDir).port,
+  proxyKey: trust.proxyKey,
+});
+// The Settings page (Next.js route handlers run in this process) asks it to re-check or re-apply.
+/** @type {any} */ (globalThis)[Symbol.for("notflix.proxy")] = proxy;
+proxy.reapOrphan();
+process.on("exit", () => proxy.killSync());
+void proxy.apply(current);
+
 if (init.setupCode) {
   const url = `${describe(current.host, current.port)}/setup`;
   const line = "=".repeat(64);
@@ -189,7 +227,10 @@ if (init.setupCode) {
 // Follow owner changes to the port / LAN access without a restart.
 // (also the name, LAN advertisement and setup state the advertisement depends on).
 fs.watchFile(paths.serverConfigFile, { interval: 1500 }, () => {
-  void applyListenConfig(false).then(updateAdvertisement);
+  void applyListenConfig(false).then(() => {
+    updateAdvertisement();
+    if (!stopping) void proxy.apply(current);
+  });
 });
 
 // Graceful stop: Ctrl+C, service stop, or the launcher creating run/web.stop.
@@ -204,8 +245,9 @@ function shutdown(reason) {
   fs.rmSync(stopFile, { force: true });
   const done = () => process.exit(0);
   setTimeout(done, 5_000).unref();
-  // Goodbye packets first, so TVs drop the server at once instead of when the records expire.
-  const goodbye = Promise.race([advertiser.stop(), new Promise((r) => setTimeout(r, 2_000).unref())]);
+  // Goodbye packets first, so TVs drop the server at once instead of when the records expire. The
+  // HTTPS proxy is this server's own child and stops with it.
+  const goodbye = Promise.race([Promise.all([advertiser.stop(), proxy.stop()]), new Promise((r) => setTimeout(r, 2_000).unref())]);
   void goodbye.finally(() => {
     for (const file of [paths.listenStatusFile, paths.advertiseStatusFile]) {
       try {

@@ -24,11 +24,16 @@
       <data> folder: config/ secrets/ db/ logs/ run/ cache/   (see CONFIGURATION.md)
 ```
 
+With remote access on, a managed Caddy (started and supervised by `server.mjs`) terminates HTTPS on
+port 4469 and forwards to the web server only; see [REMOTE-ACCESS.md](REMOTE-ACCESS.md).
+
 ## Web application (`src/`, `server.mjs`)
 
 | Area | Where |
 |---|---|
 | Entry / listening | `server.mjs` (custom Next.js server) |
+| Request trust | `src/lib/install/request-trust.mjs`: which forwarding headers are believed; managed-proxy requests (per-start key); remote gate (no setup, no administration unless allowed, rate limits) |
+| Remote access | `src/lib/install/remote-access.mjs` (settings, validation, generated Caddyfile), `proxy-supervisor.mjs` (install/verify Caddy, run it, certificate and listener checks), `/api/config/remote-access`, `src/components/settings/RemoteAccessPanel.tsx` |
 | Installation core (plain ESM, shared with the CLI) | `src/lib/install/{paths,store,config,secrets,init}.mjs`, `runtime.ts` (cached accessors), `status.ts` (requirements, summary, engine status) |
 | Request gate | `src/proxy.ts` — first-run redirect to `/setup`, local-only check, session required for `/api/*` except `/api/auth/*`, `/api/health`, `/api/setup/*`, `/api/config/*` (those authorize themselves) and signed media links |
 | Setup and configuration API | `/api/setup/{status,unlock,owner,complete}`, `/api/config/{server,metadata,debrid,hardware,summary}`, `src/lib/config-access.ts` |
