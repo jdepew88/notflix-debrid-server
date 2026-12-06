@@ -45,4 +45,4 @@ node scripts/test-live-debrid.mjs <server URL> <account> <password>
 4. Tag it: `git tag -a vX.Y.Z -m "..."`, `git push origin vX.Y.Z`, then create a GitHub Release.
 5. Test a fresh clone: `git clone`, `Setup-Notflix.cmd`, the Desktop shortcut, a second double-click.
 6. If the TV contract changed (`/api/health`, the announcement or the API), update and test
-   [notflix-android-tv](https://github.com/jdepew88/notflix-android-tv), which is released separately.
+   [notflix-debrid-google-tv](https://github.com/jdepew88/notflix-debrid-google-tv) and [notflix-debrid-android](https://github.com/jdepew88/notflix-debrid-android), which is released separately.

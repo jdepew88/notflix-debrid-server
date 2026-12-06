@@ -15,16 +15,19 @@ Placeholders used below: the Notflix computer's LAN address `192.168.1.100`, the
 - For remote access: a domain whose DNS you can edit (Cloudflare recommended for automatic
   certificates), access to your router (pfSense in the examples), and a public IPv4 address on it (not
   carrier-grade NAT).
-- The release artifacts: the server (ZIP of the repository or `git clone`), `notflix-android.apk`,
-  `notflix-android-tv.apk`, and `SHA256SUMS.txt`.
+- The release artifacts: the server ([notflix-debrid-server](https://github.com/jdepew88/notflix-debrid-server),
+  ZIP or `git clone`), the phone/tablet APK from
+  [notflix-debrid-android releases](https://github.com/jdepew88/notflix-debrid-android/releases) and the TV APK from
+  [notflix-debrid-google-tv releases](https://github.com/jdepew88/notflix-debrid-google-tv/releases), each with
+  its `.sha256` file.
 
 Verify the APKs before installing them:
 
 ```powershell
-Get-FileHash .\notflix-android.apk, .\notflix-android-tv.apk -Algorithm SHA256
+Get-FileHash .\notflix-debrid-android-v*.apk, .\notflix-debrid-google-tv-v*.apk -Algorithm SHA256
 ```
 
-The hashes must match `SHA256SUMS.txt`.
+The hashes must match the `.sha256` files published next to the APKs.
 
 ## 1. Server dependencies and installation
 
@@ -87,8 +90,8 @@ Follow [REMOTE-ACCESS.md](REMOTE-ACCESS.md); in short:
 Install from the computer with `adb` (USB debugging / network debugging enabled on the device):
 
 ```powershell
-adb install notflix-android.apk        # phones and tablets (com.notflix.tablet)
-adb install notflix-android-tv.apk     # Android TV / Google TV (com.notflix.tv)
+adb install notflix-debrid-android-v0.3.0.apk     # phones and tablets (com.notflix.tablet)
+adb install notflix-debrid-google-tv-v0.7.0.apk   # Google TV / Android TV (com.notflix.tv)
 ```
 
 or copy the APK to the device and open it (allow installing from that source).

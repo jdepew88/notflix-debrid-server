@@ -1,5 +1,8 @@
 # Notflix with Docker Compose. Start:  docker compose up -d   Then open http://<this computer>:8420
 # Full guide: docs/DOCKER.md. Optional settings: copy .env.example to .env.
+# The project name is fixed, so the data volume stays "notflix-debrid_notflix-data" whatever the
+# folder is called (the repository was renamed to notflix-debrid-server).
+name: notflix-debrid
 services:
   notflix:
     build: .

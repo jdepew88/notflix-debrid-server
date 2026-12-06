@@ -1,4 +1,8 @@
-# Notflix Debrid
+# Notflix Debrid Server
+
+The server and web app of **[Notflix Debrid](https://github.com/jdepew88/notflix-debrid)**: this repository, plus the
+[Android phone/tablet app](https://github.com/jdepew88/notflix-debrid-android) and the
+[Google TV app](https://github.com/jdepew88/notflix-debrid-google-tv).
 
 A self-hosted, Netflix-style streaming app for your own computer. It shows a catalog from
 [TMDB](https://www.themoviedb.org/), finds releases that are cached on **your own Real-Debrid
@@ -25,16 +29,16 @@ device can't play directly — using whatever graphics hardware you have, or non
 - **Private by default**: listens on `127.0.0.1` until you allow your local network; credentials stay
   on the server and are never sent to browsers, phones or TVs.
 
-### Watch Notflix on Android TV
+### Watch Notflix on Android phones, tablets and TVs
 
-Want Notflix on your TV? Download the companion Android TV app:
+- Google TV / Android TV: **<https://github.com/jdepew88/notflix-debrid-google-tv>**
+- Android phones and tablets: **<https://github.com/jdepew88/notflix-debrid-android>**
 
-**<https://github.com/jdepew88/notflix-android-tv>**
-
-The app connects to your Notflix Debrid server, discovers compatible servers automatically using
+The apps connect to your Notflix Debrid server, discovers compatible servers automatically using
 mDNS, and also supports manually entering the server address. It is only a client: this server must
-be installed and running separately, with **LAN access** on and **Let TVs find this server
-automatically** enabled (Settings → Server & storage). See the app's README for what has been tested.
+be installed and running separately. At home, turn on **LAN access** and **Let TVs find this server
+automatically** (Settings → Server & storage); away from home, use **Remote Access** (HTTPS, see
+[docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)). See each app's README for what has been tested.
 
 ## Quick start (Docker: Windows, macOS, Linux)
 
@@ -42,8 +46,8 @@ New to Docker? [docs/DOCKER.md](docs/DOCKER.md) walks through every step, from i
 Desktop to connecting the TV and phone apps.
 
 ```
-git clone https://github.com/jdepew88/notflix-debrid.git
-cd notflix-debrid
+git clone https://github.com/jdepew88/notflix-debrid-server.git
+cd notflix-debrid-server
 docker compose up -d                 # first start builds the image (5–15 minutes)
 docker compose logs notflix          # shows the one-time setup code
 ```
@@ -73,7 +77,7 @@ running; it never rebuilds or starts a second copy. `Stop-Notflix.cmd` stops it,
 open with the reason, which is also saved in `%LOCALAPPDATA%\NotflixDebrid\launcher.log`. No `.env`
 files to edit, no administrator rights and no commands to type.
 
-**With Git instead of the ZIP:** `git clone https://github.com/jdepew88/notflix-debrid.git`, then the
+**With Git instead of the ZIP:** `git clone https://github.com/jdepew88/notflix-debrid-server.git`, then the
 same double-clicks. Git is optional and only makes updating easier.
 
 ### What you need

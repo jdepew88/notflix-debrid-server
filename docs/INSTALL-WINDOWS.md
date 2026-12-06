@@ -38,14 +38,14 @@ The list lives in [`requirements.winget`](../requirements.winget) (a WinGet conf
 
 ## 1. Download
 
-**Easiest:** on <https://github.com/jdepew88/notflix-debrid> click **Code → Download ZIP**. Before
+**Easiest:** on <https://github.com/jdepew88/notflix-debrid-server> click **Code → Download ZIP**. Before
 extracting, right-click the ZIP → **Properties** → tick **Unblock** (if shown) → OK. Extract it to a
 folder you own, for example `C:\Users\<you>\Notflix` or `D:\Notflix`. Spaces in the path are fine.
 
 **With Git** (makes updating easier):
 
 ```powershell
-git clone https://github.com/jdepew88/notflix-debrid.git
+git clone https://github.com/jdepew88/notflix-debrid-server.git
 ```
 
 ## 2. Install: double-click `Setup-Notflix.cmd`

@@ -45,13 +45,13 @@ Either download the project as a ZIP from its GitHub page (*Code → Download ZI
 use Git:
 
 ```
-git clone https://github.com/jdepew88/notflix-debrid.git
+git clone https://github.com/jdepew88/notflix-debrid-server.git
 ```
 
 Then go into the folder (the one that contains `compose.yaml`):
 
 ```
-cd notflix-debrid
+cd notflix-debrid-server
 ```
 
 ## 3. Optional settings
@@ -161,7 +161,8 @@ docker run --rm -v notflix-debrid_notflix-data:/data -v "${PWD}:/backup" alpine 
 docker compose start
 ```
 
-The volume name starts with the folder name (`notflix-debrid_`); `docker volume ls` shows it.
+The volume name starts with the Compose project name, fixed as `notflix-debrid` in `compose.yaml` (so it
+doesn't change with the folder name); `docker volume ls` shows it.
 
 ## 8. Everyday commands
 
